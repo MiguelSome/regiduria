@@ -12,13 +12,14 @@ function createPrismaClient() {
   return new PrismaClient({ adapter });
 }
 
+// Una única instancia (y un único pool de conexiones) por proceso.
+// En Vercel cada instancia de función se reutiliza entre peticiones; si no se
+// cachea, cada consulta abre conexiones nuevas a Postgres y añade cientos de ms.
 export function getPrisma(): PrismaClient {
-  if (globalForPrisma.prisma) return globalForPrisma.prisma;
-  const client = createPrismaClient();
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.prisma = client;
+  if (!globalForPrisma.prisma) {
+    globalForPrisma.prisma = createPrismaClient();
   }
-  return client;
+  return globalForPrisma.prisma;
 }
 
 export const prisma = new Proxy({} as PrismaClient, {
