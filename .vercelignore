@@ -1,0 +1,9 @@
+# Nunca subir secretos locales ni herramientas de agente en despliegues manuales
+.env
+.env.local
+.env.*.local
+.agents
+.claude
+.windsurf
+skills-lock.json
+.DS_Store
