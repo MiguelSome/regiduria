@@ -64,6 +64,15 @@ Abre `http://localhost:3000/login`.
    ```
    Tras crear el usuario inicial, puedes eliminar `SEED_USER_PASSWORD` de las variables de Vercel.
 
+### Variables en Vercel: detalles importantes
+
+- Crea `DATABASE_URL` y `AUTH_SECRET` con tipo **Secret** (solo escritura: nadie puede leer su valor después) y marca **Production**, **Preview** y **Development**.
+- Las variables **no se aplican a despliegues ya construidos**: tras añadirlas o cambiarlas hay que **Redeploy**.
+- `AUTH_SECRET` puede ser distinto en producción y en local; solo invalida cookies viejas.
+- Dominio de producción: `https://regiduria-lime.vercel.app`.
+- No asignes el dominio con `vercel alias set`: eso lo "fija" a un deployment concreto y los siguientes despliegues no lo actualizan. Si pasa, usa `vercel promote <deployment>` o el botón **Promote to Production** del panel.
+- `.vercelignore` evita que un `vercel` manual suba `.env` al deployment.
+
 ## 6) Gestión de usuarios
 
 No hay registro público: los usuarios se crean desde la terminal, así mantienes el control de quién puede entrar.
