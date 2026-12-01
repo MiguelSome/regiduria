@@ -64,6 +64,11 @@ a {
   border-color: #e2e8f0;
 }
 
+/* The populated Word report is only meant for the print/PDF sheet. */
+.reporte-word {
+  display: none;
+}
+
 /* Print rules only: the screen styles above are left untouched. */
 @media print {
   @page {
@@ -101,6 +106,18 @@ a {
     border-radius: 0 !important;
     box-shadow: none !important;
     font-size: 9pt;
+  }
+
+  #print-sheet.reporte-word {
+    display: block !important;
+  }
+
+  #print-sheet.reporte-word table {
+    border-collapse: collapse !important;
+  }
+
+  #print-sheet.reporte-word td {
+    white-space: pre-wrap;
   }
 
   #print-sheet,

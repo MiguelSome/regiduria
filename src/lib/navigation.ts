@@ -14,7 +14,7 @@ export const navigationGroups: NavigationGroup[] = [
   {
     label: "General",
     items: [
-      { label: "Panel", href: "/" },
+      { label: "Inicio", href: "/" },
       { label: "Proyectos", href: "/proyectos" },
       { label: "Cues", href: "/cues" },
       { label: "Libreto", href: "/libretos" },
@@ -28,7 +28,7 @@ export const navigationGroups: NavigationGroup[] = [
     items: [
       { label: "Documento", href: "/documento", danceOnly: true },
       { label: "Imprimir documento", href: "/documento/imprimir", danceOnly: true },
-      { label: "Plantillas", href: "/plantillas" },
+      { label: "Plantillas", href: "/plantillas", danceOnly: true },
       { label: "Ajustes", href: "/ajustes", danceOnly: true },
     ],
   },

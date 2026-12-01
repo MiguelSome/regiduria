@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="es" suppressHydrationWarning className="h-full">
+    <html lang="es" suppressHydrationWarning className="h-full" data-scroll-behavior="smooth">
       <body className="min-h-full bg-slate-950 text-slate-100 antialiased"> 
         <AppShell>{children}</AppShell>
       </body>

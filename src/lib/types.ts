@@ -351,6 +351,8 @@ export interface Performance {
   total: number;
   notes: string[];
   runReport?: PerformanceRunReport;
+  /** Values entered in the printable function report; optional for old records. */
+  reportFields?: Record<string, string>;
 }
 
 export interface Performer {

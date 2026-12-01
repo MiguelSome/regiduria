@@ -43,12 +43,15 @@ El modo se elige al crear el proyecto y no se puede cambiar después. En danza e
 
 En `/modo-funcion` las cues y el cronómetro ocupan el centro de la vista; los tracks aparecen debajo de las cues y el cierre de función está a la derecha, bajo la preparación. Los registros de sesiones anteriores se consultan pulsando "Registro de funciones". Para arrancar una canción sin buscar su track, crea un cue de sonido y en "Tiempo en la escaleta" usa **Vincular a track** y elige un track existente: al pinchar ese cue ("Pincha") el track empieza desde cero, y la tarjeta del cue lo indica. Si había otro track en marcha, se cierra con la regla de parada manual.
 
+La pestaña «Panel» del modo General se llama ahora **Inicio**. Muestra cuatro paneles desplegables —Proyectos activos, Cues guardadas, Funciones registradas y Documentación— que se abren dentro de la pestaña: en "Cues guardadas" primero se elige el proyecto y luego se despliegan sus cues, y Documentación reúne responsables, técnicos y equipo artístico ya registrados. El acceso a los documentos de cada función se activará en una fase posterior.
+
 Rutas específicas:
 
+- `/`: pestaña Inicio del modo General, con los cuatro paneles desplegables.
 - `/documento` y `/documento/imprimir`: documento y escaleta imprimible.
-- `/plantillas`: biblioteca global de plantillas, con importación/exportación JSON y exportación de la escaleta del proyecto.
+- `/plantillas`: biblioteca global de plantillas, con importación/exportación JSON y exportación de la escaleta del proyecto; la pestaña solo aparece cuando la producción seleccionada es de danza.
 - `/ajustes`: bandas de cuenta atrás, tamaño de fuente, alto contraste, sonido y umbral por defecto.
-- `/reportes` y `/reportes/imprimir`: funciones de danza e informe de desviaciones.
+- `/reportes` y `/reportes/imprimir`: funciones registradas, informe de desviaciones y generación del reporte de función a partir de la plantilla Word marcada (`public/plantillas/reportes/REPORTE_FUNCION_PLANTILLA.docx`). El botón «Crear reporte» despliega un formulario con campos automáticos (revisables) y manuales; «Generar PDF» abre la impresión del navegador para guardar el PDF. Para regenerar la plantilla marcada tras editar el Word original: `python3 scripts/prepare-report-template.py`.
 - `/modo-funcion`: ejecución de danza con pestaña interna "Documento"; no existe una ruta `/modo-danza` separada.
 
 Ensayo permite lanzar fuera de orden sin crear registro. Función exige la siguiente cue de la escaleta, registra cada lanzamiento y ofrece dos vías de cierre: lanzar la última cue o "Finalizar función" (solo con un registro abierto). "Descartar función" elimina el registro y no contabiliza la función. Los registros abiertos de sesiones anteriores se muestran como limitación heredada de la spec 001.
