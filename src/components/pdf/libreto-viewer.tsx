@@ -113,6 +113,9 @@ export function LibretoViewer() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [pdfTask, setPdfTask] = useState<pdfjsLib.PDFDocumentLoadingTask | null>(null);
+  const pendingPdfTaskDestruction = useRef<
+    Map<pdfjsLib.PDFDocumentLoadingTask, ReturnType<typeof setTimeout>>
+  >(new Map());
   const cueIdentifierRequestId = useRef(0);
   const [pageNumber, setPageNumber] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
@@ -220,7 +223,7 @@ export function LibretoViewer() {
   }, [production.id]);
 
   useEffect(() => {
-    if (!pdfDoc) return;
+    if (!pdfDoc || pdfTask?.destroyed) return;
 
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | undefined;
@@ -254,11 +257,26 @@ export function LibretoViewer() {
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [pageNumber, pdfDoc]);
+  }, [pageNumber, pdfDoc, pdfTask]);
 
   useEffect(() => {
+    const pendingDestructions = pendingPdfTaskDestruction.current;
+    if (pdfTask) {
+      const pendingTimer = pendingDestructions.get(pdfTask);
+      if (pendingTimer !== undefined) {
+        clearTimeout(pendingTimer);
+        pendingDestructions.delete(pdfTask);
+      }
+    }
+
+    if (!pdfTask) return;
+
     return () => {
-      if (pdfTask) void pdfTask.destroy();
+      const timer = setTimeout(() => {
+        pendingDestructions.delete(pdfTask);
+        if (!pdfTask.destroyed) void pdfTask.destroy();
+      }, 0);
+      pendingDestructions.set(pdfTask, timer);
     };
   }, [pdfTask]);
 

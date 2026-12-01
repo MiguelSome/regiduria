@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { liveQuery } from "dexie";
-import { Moon, SunMedium, Theater, Wrench } from "lucide-react";
+import { LogOut, Moon, SunMedium, Theater } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { logoutAction } from "@/lib/auth/actions";
 import { DEFAULT_DANCE_PREFERENCES } from "@/lib/dance/preferences";
-import { getDancePreferences, getProductions } from "@/lib/data-service";
+import { getDancePreferences, getProductions, subscribeDataChanges } from "@/lib/data-service";
 import { navigationGroups } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import type { Production } from "@/lib/types";
@@ -20,7 +20,9 @@ const FONT_SCALE_FACTORS = {
   "muy-grande": "1.5",
 } as const;
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+type AuthUser = { id: string; email: string; username: string };
+
+export function AppShell({ children, user }: { children: React.ReactNode; user: AuthUser }) {
   const pathname = usePathname();
   const {
     isDark,
@@ -40,12 +42,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     document.documentElement.classList.toggle("dark", isDark);
   }, [isDark]);
 
-  // Dexie is the source of truth; hydrate the store cache only when empty (T10 A1).
   useEffect(() => {
     if (useUiStore.getState().dancePreferences !== null || preferencesRequestRef.current) return;
     preferencesRequestRef.current = getDancePreferences()
       .then((stored) => {
-        // Do not overwrite a preference saved from /ajustes while this read was in flight.
         if (stored && useUiStore.getState().dancePreferences === null) {
           setDancePreferences(stored);
         }
@@ -58,7 +58,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       });
   }, [setDancePreferences]);
 
-  // Keep the screen-level CSS hooks in sync with the cache, including live edits.
   useEffect(() => {
     const preferences = dancePreferences ?? DEFAULT_DANCE_PREFERENCES;
     const root = document.documentElement;
@@ -74,8 +73,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const savedProjectId = window.localStorage.getItem("regiduria:active-project") ?? "";
     useUiStore.getState().setSelectedProjectId(savedProjectId);
 
-    const subscription = liveQuery(() => getProductions()).subscribe({
-      next: (nextProductions) => {
+    let active = true;
+    const load = async () => {
+      try {
+        const nextProductions = await getProductions();
+        if (!active) return;
         setProductions(nextProductions);
         setIsProductionsLoading(false);
         setProductionLoadError(null);
@@ -88,18 +90,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (nextProjectId !== currentProjectId) {
           useUiStore.getState().setSelectedProjectId(nextProjectId);
         }
-      },
-      error: (error: unknown) => {
+      } catch (error) {
         console.error(error);
+        if (!active) return;
         setIsProductionsLoading(false);
         setProductionLoadError("No se pudieron cargar las producciones.");
-      },
-    });
+      }
+    };
 
-    return () => subscription.unsubscribe();
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
-  // Reuse the productions already loaded by the shell; do not duplicate selection logic.
   const selectedProduction = productions.find((production) => production.id === selectedProjectId);
   const isDanceProject = selectedProduction?.mode === "dance";
   const visibleNavigationGroups = navigationGroups
@@ -168,6 +171,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 {isDark ? <SunMedium className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </Button>
+              <form action={logoutAction}>
+                <Button
+                  type="submit"
+                  aria-label={`Cerrar sesión de ${user.username}`}
+                  title={`Cerrar sesión (${user.username})`}
+                  className="h-10 shrink-0 rounded-full border-slate-700 bg-slate-900 px-3 text-slate-200"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span className="hidden sm:inline">Salir</span>
+                </Button>
+              </form>
             </div>
           </div>
         </div>
@@ -199,14 +213,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ))}
             </nav>
             <div className="hidden shrink-0 items-center gap-2 rounded-full border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 lg:flex">
-              <Wrench className="h-3.5 w-3.5 text-cyan-300" />
-              Sistema local + sincronización segura
+              <span className="text-cyan-300">{user.username}</span>
+              <span className="text-slate-600">·</span>
+              <span>Sesión activa</span>
             </div>
           </div>
-          <nav
-            aria-label="Navegación principal"
-            className="mx-auto flex max-w-7xl gap-5 overflow-x-auto px-4 py-3 sm:px-6 md:hidden"
-          >
+          <nav aria-label="Navegación principal" className="mx-auto flex max-w-7xl gap-5 overflow-x-auto px-4 py-3 sm:px-6 md:hidden">
             {visibleNavigationGroups.map((group) => (
               <div key={group.label} className="shrink-0">
                 <p className="mb-1 text-[10px] font-semibold text-slate-500">{group.label}</p>

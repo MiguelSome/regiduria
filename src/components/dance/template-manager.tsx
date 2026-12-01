@@ -1,6 +1,5 @@
 "use client";
 
-import { liveQuery } from "dexie";
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +12,7 @@ import {
   getScheduleTemplate,
   getScheduleTemplates,
   saveScheduleTemplate,
+  subscribeDataChanges,
 } from "@/lib/data-service";
 import { buildSchedule, formatClock } from "@/lib/dance/schedule";
 import {
@@ -455,26 +455,34 @@ export function TemplateManager() {
   >(null);
 
   useEffect(() => {
-    const subscription = liveQuery(() => getProductions()).subscribe({
-      next: (nextProductions) => setProductions(nextProductions),
-      error: () => setProductions([]),
-    });
-    return () => subscription.unsubscribe();
+    let active = true;
+    const load = async () => {
+      try { const next = await getProductions(); if (active) setProductions(next); }
+      catch { if (active) setProductions([]); }
+    };
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   useEffect(() => {
-    const subscription = liveQuery(() => getScheduleTemplates()).subscribe({
-      next: (nextTemplates) => {
+    let active = true;
+    const load = async () => {
+      try {
+        const nextTemplates = await getScheduleTemplates();
+        if (!active) return;
         setTemplates(nextTemplates);
         setIsLoadingTemplates(false);
         setTemplatesError(false);
-      },
-      error: () => {
+      } catch {
+        if (!active) return;
         setIsLoadingTemplates(false);
         setTemplatesError(true);
-      },
-    });
-    return () => subscription.unsubscribe();
+      }
+    };
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const danceProduction = productions.find(
@@ -483,24 +491,25 @@ export function TemplateManager() {
   const danceProductionId = danceProduction?.id ?? "";
 
   useEffect(() => {
-    // No dance project: the stale sample is never used because `canCreate`
-    // requires the current id, so there is nothing to reset synchronously.
     if (!danceProductionId) return;
-    const subscription = liveQuery(async () => {
-      const [nextTracks, nextCues] = await Promise.all([
-        getDanceTracks(danceProductionId),
-        getCuesByProduction(danceProductionId),
-      ]);
-      return { tracks: nextTracks, cues: normalizeCues(nextCues) };
-    }).subscribe({
-      next: ({ tracks: nextTracks, cues: nextCues }) => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [nextTracks, nextCues] = await Promise.all([
+          getDanceTracks(danceProductionId),
+          getCuesByProduction(danceProductionId),
+        ]);
+        if (!active) return;
         setTracks(nextTracks);
         setCues(nextCues);
         setLoadedForId(danceProductionId);
-      },
-      error: () => setLoadedForId(""),
-    });
-    return () => subscription.unsubscribe();
+      } catch {
+        if (active) setLoadedForId("");
+      }
+    };
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, [danceProductionId]);
 
   const canCreate = Boolean(danceProductionId) && loadedForId === danceProductionId;

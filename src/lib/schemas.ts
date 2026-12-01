@@ -217,6 +217,7 @@ export const performanceSchema = z.object({
   total: z.number(),
   notes: z.array(z.string()),
   runReport: performanceRunReportSchema.optional(),
+  reportFields: z.record(z.string(), z.string()).optional(),
 });
 
 // Dance tracks, templates and preferences (spec 002 §4.2, §4.4, §4.6).

@@ -1,0 +1,237 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProductionStatus {
+  Activa
+  Archivada
+}
+
+enum SyncStatus {
+  Sincronizado
+  Pendiente
+  Conflicto
+}
+
+enum ProductionMode {
+  standard
+  dance
+}
+
+enum CueStatus {
+  Borrador
+  Preparado
+  Ejecutado
+  Pendiente
+}
+
+enum CueExecutionState {
+  Preparacion
+  Funcion
+}
+
+enum ScriptLabelCategory {
+  act
+  scene
+  cue
+}
+
+enum IncidentStatus {
+  Abierta
+  Seguimiento
+  Cerrada
+}
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  username     String        @unique
+  passwordHash String
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  sessions     Session[]
+  productions  Production[]
+  templates    ScheduleTemplate[]
+  preferences  DancePreferences?
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Production {
+  id             String           @id @default(cuid())
+  ownerId        String
+  owner          User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title          String
+  subtitle       String           @default("")
+  venue          String           @default("")
+  status         ProductionStatus @default(Activa)
+  syncStatus     SyncStatus       @default(Pendiente)
+  lastUpdated    DateTime         @default(now())
+  summary        String           @default("")
+  departments    Json             @default("[]")
+  scenes         Json             @default("[]")
+  team           Json?
+  mode           ProductionMode?
+  templateOrigin Json?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  cues           Cue[]
+  incidents      Incident[]
+  performances   Performance[]
+  scriptDocument ScriptDocument?
+  scriptLabels   ScriptLabel[]
+  danceTracks    DanceTrack[]
+
+  @@index([ownerId, title])
+}
+
+model Cue {
+  id               String            @id @default(cuid())
+  productionId     String
+  production       Production        @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  identifier       String
+  type             String
+  description      String
+  pie              String?
+  act              String            @default("")
+  scene            String            @default("")
+  department       String
+  observations     String            @default("")
+  status           CueStatus         @default(Borrador)
+  executionState   CueExecutionState @default(Preparacion)
+  order            Int?
+  scriptDocumentId String?
+  scriptLabelId    String?
+  includedTypes    Json?
+  timing           Json?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([productionId])
+}
+
+model DanceTrack {
+  id           String     @id @default(cuid())
+  productionId String
+  production   Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  title        String
+  durationMs   Int?
+  order        Int
+  startAtMs    Int?
+  notes        String     @default("")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([productionId, order])
+}
+
+model Incident {
+  id           String         @id @default(cuid())
+  productionId String
+  production   Production     @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  title        String
+  description  String
+  date         String
+  createdAt    DateTime       @default(now())
+  departments  Json?
+  status       IncidentStatus @default(Abierta)
+
+  @@index([productionId, date])
+}
+
+model Performance {
+  id           String     @id @default(cuid())
+  productionId String
+  production   Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  title        String
+  date         String
+  time         String
+  prepared     Int        @default(0)
+  total        Int        @default(0)
+  notes        Json       @default("[]")
+  runReport    Json?
+  reportFields Json?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([productionId, date])
+}
+
+model ScriptDocument {
+  id           String        @id @default(cuid())
+  productionId String        @unique
+  production   Production    @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  fileName     String
+  displayName  String?
+  pdfData      Bytes
+  updatedAt    DateTime      @updatedAt
+  createdAt    DateTime      @default(now())
+  labels       ScriptLabel[]
+}
+
+model ScriptLabel {
+  id                     String              @id @default(cuid())
+  documentId             String
+  document               ScriptDocument      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  productionId           String
+  production             Production          @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  category               ScriptLabelCategory
+  title                  String
+  pie                    String?
+  page                   Int
+  x                      Float
+  y                      Float
+  cueType                String?
+  includedTypes          Json?
+  cueId                  String?
+  cueIdentifier          String?
+  cueIdentifierOverride  String?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  @@index([documentId])
+  @@index([productionId])
+}
+
+model ScheduleTemplate {
+  id               String   @id @default(cuid())
+  ownerId          String
+  owner            User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name             String
+  description      String   @default("")
+  version          Int      @default(1)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  sourceTemplateId String?
+  tracks           Json     @default("[]")
+  cues             Json     @default("[]")
+
+  @@index([ownerId, name])
+}
+
+model DancePreferences {
+  id                 String   @id @default("dance")
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  countdownBands     Json     @default("[]")
+  fontScale          String   @default("normal")
+  highContrast       Boolean  @default(false)
+  soundFeedback      Boolean  @default(false)
+  defaultAlertBeforeMs Int    @default(30000)
+  updatedAt          DateTime @updatedAt
+}

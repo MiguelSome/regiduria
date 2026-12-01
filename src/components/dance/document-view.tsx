@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { liveQuery } from "dexie";
 import { Fragment, useEffect, useMemo, useState } from "react";
 
 import { CueTypeBadge } from "@/components/cues/cue-type-badge";
@@ -12,6 +11,7 @@ import {
   getProductions,
   saveCue,
   saveDanceTrack,
+  subscribeDataChanges,
 } from "@/lib/data-service";
 import { buildSchedule, formatClock, resolveCueTiming } from "@/lib/dance/schedule";
 import type {
@@ -292,17 +292,22 @@ export function DocumentView({ print = false }: DocumentViewProps) {
   const [announcement, setAnnouncement] = useState("");
 
   useEffect(() => {
-    const subscription = liveQuery(() => getProductions()).subscribe({
-      next: (nextProductions) => {
+    let active = true;
+    const load = async () => {
+      try {
+        const nextProductions = await getProductions();
+        if (!active) return;
         setProductions(nextProductions);
         setIsLoadingProductions(false);
-      },
-      error: () => {
+      } catch {
+        if (!active) return;
         setIsLoadingProductions(false);
         setProductionsError(true);
-      },
-    });
-    return () => subscription.unsubscribe();
+      }
+    };
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const production = productions.find((item) => item.id === selectedProjectId) ?? productions[0];
@@ -310,14 +315,14 @@ export function DocumentView({ print = false }: DocumentViewProps) {
 
   useEffect(() => {
     if (!productionId) return;
-    const subscription = liveQuery(async () => {
-      const [nextTracks, nextCues] = await Promise.all([
-        getDanceTracks(productionId),
-        getCuesByProduction(productionId),
-      ]);
-      return { tracks: nextTracks, cues: nextCues };
-    }).subscribe({
-      next: ({ tracks: nextTracks, cues: nextCues }) => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [nextTracks, nextCues] = await Promise.all([
+          getDanceTracks(productionId),
+          getCuesByProduction(productionId),
+        ]);
+        if (!active) return;
         setTracks(nextTracks);
         setCues(nextCues);
         // `now` is injected here, at the UI boundary; domain code never reads a clock.
@@ -325,12 +330,14 @@ export function DocumentView({ print = false }: DocumentViewProps) {
         setLoadedForId(productionId);
         setErrorForId("");
         setAnnouncement(`Escaleta actualizada: ${nextTracks.length} tracks, ${nextCues.length} cues.`);
-      },
-      error: () => {
+      } catch {
+        if (!active) return;
         setErrorForId(productionId);
-      },
-    });
-    return () => subscription.unsubscribe();
+      }
+    };
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, [productionId]);
 
   const isDataReady = Boolean(productionId) && loadedForId === productionId;
