@@ -10,6 +10,7 @@ import {
   ListChecks,
   Pause,
   Play,
+  Trash2,
 } from "lucide-react";
 
 import { Card } from "@/components/ui/card";
@@ -50,9 +51,18 @@ import {
   applyCueLaunch,
   buildPerformanceRecord,
   canLaunchNextCue,
+  closeOpenRecord,
   isOpenRecord,
   startTimerInReport,
 } from "@/lib/performance-run";
+import {
+  clearPerformanceSessionFor,
+  getResumeElapsed,
+  loadPerformanceSession,
+  mergeOpenRunRecords,
+  savePerformanceSession,
+  type PerformanceSessionSnapshot,
+} from "@/lib/performance-session";
 import type {
   Cue,
   CueComponentType,
@@ -228,7 +238,16 @@ export function OperationMode() {
   const [danceLaunchedIds, setDanceLaunchedIds] = useState<string[]>([]);
   const [danceSelectedCueId, setDanceSelectedCueId] = useState<string | null>(null);
   const [danceShowBlockedByRecord, setDanceShowBlockedByRecord] = useState(false);
-  const [dancePreviousOpenRecords, setDancePreviousOpenRecords] = useState<Performance[]>([]);
+  const [previousOpenRecords, setPreviousOpenRecords] = useState<Performance[]>([]);
+  const [knownPerformanceIds, setKnownPerformanceIds] = useState<string[]>([]);
+  const [localSession, setLocalSession] = useState<PerformanceSessionSnapshot | null>(null);
+  // Render-safe mirror of `performanceRecordRef` for layout decisions.
+  const [sessionRecordId, setSessionRecordId] = useState<string | null>(null);
+  const [sessionRecordOpen, setSessionRecordOpen] = useState(false);
+  // A new run must not start before we know whether an older one is open.
+  const [openRecordsLoaded, setOpenRecordsLoaded] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoveringRecordId, setRecoveringRecordId] = useState<string | null>(null);
   const [danceFinishedReportId, setDanceFinishedReportId] = useState<string | null>(null);
   const [danceNow, setDanceNow] = useState(0);
   const [cueLoadError, setCueLoadError] = useState<string | null>(null);
@@ -534,43 +553,164 @@ export function OperationMode() {
       : null;
   };
 
-  /** Open records from other sessions are listed but never acted upon (CL62). */
-  const reloadDancePreviousOpenRecords = useCallback(
+  /**
+   * Open records the user can recover from the selected production. The local
+   * mirror is only added when the database does not know that record at all
+   * (a save that never reached the server); otherwise the database wins.
+   */
+  const currentRecordId = sessionRecordId;
+  const recoverableRecords: Array<{ record: Performance; localOnly: boolean }> = [
+    ...previousOpenRecords
+      .filter((record) => record.id !== currentRecordId)
+      .map((record) => ({ record, localOnly: false })),
+  ];
+  if (
+    localSession
+    && localSession.record.id !== currentRecordId
+    && !knownPerformanceIds.includes(localSession.record.id)
+    && !recoverableRecords.some((item) => item.record.id === localSession.record.id)
+  ) {
+    recoverableRecords.push({ record: localSession.record, localOnly: true });
+  }
+  const hasRecoverableRecords = recoverableRecords.length > 0;
+  /**
+   * A new run must not start while another function of the same production is
+   * still open: that is exactly how duplicate, forgotten records appear.
+   */
+  const mustRecoverBeforeStart = timerState === "idle"
+    && !sessionRecordOpen
+    && (!openRecordsLoaded || hasRecoverableRecords);
+
+  /**
+   * Open records of the selected production that this in-memory session does
+   * not own. They are never discarded silently: they can be resumed, closed or
+   * deleted from the recovery panel.
+   */
+  const reloadPreviousOpenRecords = useCallback(
     async (isActive: () => boolean = () => true): Promise<void> => {
-      if (!danceProductionId) {
-        setDancePreviousOpenRecords([]);
+      if (!selectedProductionId) {
+        setPreviousOpenRecords([]);
+        setKnownPerformanceIds([]);
+        setOpenRecordsLoaded(true);
         return;
       }
+      setOpenRecordsLoaded(false);
       try {
         const records = await getPerformances();
         if (!isActive()) return;
         const currentId = performanceRecordRef.current?.id ?? null;
-        setDancePreviousOpenRecords(records.filter((record) =>
-          record.productionId === danceProductionId
-          && Boolean(record.runReport && !record.runReport.endedAt)
+        const forProduction = records.filter((record) =>
+          record.productionId === selectedProductionId
+        );
+        setKnownPerformanceIds(forProduction.map((record) => record.id));
+        setPreviousOpenRecords(forProduction.filter((record) =>
+          Boolean(record.runReport && !record.runReport.endedAt)
           && record.id !== currentId
         ));
       } catch (loadError) {
         console.error(loadError);
+      } finally {
+        if (isActive()) setOpenRecordsLoaded(true);
       }
     },
-    [danceProductionId],
+    [selectedProductionId],
   );
 
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
-      void reloadDancePreviousOpenRecords(() => active);
+      if (!active) return;
+      setLocalSession(loadPerformanceSession(selectedProductionId));
+      void reloadPreviousOpenRecords(() => active);
     }, 0);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [reloadDancePreviousOpenRecords]);
+  }, [reloadPreviousOpenRecords, selectedProductionId]);
+
+  /**
+   * Mirrors the live session into localStorage whenever its shape changes and
+   * refreshes the mirror every 15 s while the clock is running. The heartbeat
+   * is what lets a reload continue the show time instead of freezing at the
+   * last launch.
+   */
+  useEffect(() => {
+    const record = performanceRecordRef.current;
+    if (!record?.runReport || record.runReport.endedAt) return;
+
+    const write = () => {
+      // Read the ref on every write: a quick incident or a closed track updates
+      // the record without changing the effect dependencies, and the heartbeat
+      // must never overwrite that newer copy with an older one.
+      const current = performanceRecordRef.current;
+      if (!current?.runReport || current.runReport.endedAt) return;
+      savePerformanceSession({
+        version: 1,
+        productionId: current.productionId,
+        record: current,
+        timerState,
+        elapsedBeforeMs: elapsedBeforeRun.current,
+        runStartedAtMs: runStartedAt.current,
+        launchedCueIds: danceLaunchedIdsRef.current,
+        notReachedCueIds: danceNotReachedIds,
+        executionMode,
+        showSample: danceShowSample,
+        trackRuntimes: danceTrackRuntimes,
+        savedAtMs: currentInstant(),
+      });
+    };
+    write();
+
+    if (timerState !== "running") return;
+    const heartbeat = window.setInterval(write, 15_000);
+    return () => window.clearInterval(heartbeat);
+  }, [
+    breakStartedAt,
+    danceLaunchedIds,
+    danceNotReachedIds,
+    danceShowSample,
+    danceTrackRuntimes,
+    executionMode,
+    launchedCount,
+    timerState,
+  ]);
+
+  /** Writes the local mirror of an open run and refreshes the recovery panel. */
+  const mirrorOpenSession = (record: Performance): void => {
+    if (!record.runReport || record.runReport.endedAt) return;
+    savePerformanceSession({
+      version: 1,
+      productionId: record.productionId,
+      record,
+      timerState,
+      elapsedBeforeMs: elapsedBeforeRun.current,
+      runStartedAtMs: runStartedAt.current,
+      launchedCueIds: danceLaunchedIdsRef.current,
+      notReachedCueIds: danceNotReachedIds,
+      executionMode,
+      showSample: danceShowSample,
+      trackRuntimes: danceTrackRuntimes,
+      savedAtMs: currentInstant(),
+    });
+    setLocalSession(loadPerformanceSession(record.productionId));
+  };
 
   const persistPerformance = (performance: Performance): Promise<boolean> => {
     performanceRecordRef.current = performance;
+    setSessionRecordId(performance.id);
+    setSessionRecordOpen(Boolean(performance.runReport && !performance.runReport.endedAt));
     syncDanceOpenRecordState(performance);
+
+    // Mirror the candidate before it reaches the server. If the save fails,
+    // the local copy still lets the run be recovered and retried later.
+    if (performance.runReport && !performance.runReport.endedAt) {
+      mirrorOpenSession(performance);
+    } else {
+      clearPerformanceSessionFor(performance.productionId, performance.id);
+      setLocalSession(loadPerformanceSession(performance.productionId));
+    }
+
     const saveResult = performanceSaveQueue.current.then(async () => {
       try {
         await savePerformance(performance);
@@ -597,9 +737,252 @@ export function OperationMode() {
     }
   };
 
+  /**
+   * Restores an open run owned by another session (a reload, a crash, a
+   * network error or another tab). Cue launches, timer, breaks and incidents
+   * come from the merged record; the dance mirror adds the live runtime when
+   * the same browser still has it.
+   */
+  const handleResumeOpenRecord = async (record: Performance): Promise<void> => {
+    if (record.productionId !== selectedProductionId) return;
+    if (!record.runReport || record.runReport.endedAt) return;
+    const active = performanceRecordRef.current;
+    if (isSessionOpenRecord(active, active?.id ?? "")) {
+      setRecoveryError("Termina o descarta la función actual antes de reanudar otra.");
+      return;
+    }
+
+    setRecoveringRecordId(record.id);
+    setRecoveryError(null);
+
+    const snapshot = loadPerformanceSession(record.productionId);
+    const matchingSnapshot = snapshot?.record.id === record.id ? snapshot : null;
+    const merged = matchingSnapshot
+      ? mergeOpenRunRecords(record, matchingSnapshot.record)
+      : record;
+
+    const previous = performanceRecordRef.current;
+    const saved = await persistPerformance(merged);
+    if (!saved) {
+      // The local mirror stays (nothing is lost), but this session must not
+      // pretend to own a run that the server never acknowledged.
+      performanceRecordRef.current = previous;
+      setSessionRecordId(previous?.id ?? null);
+      setSessionRecordOpen(Boolean(previous?.runReport && !previous.runReport.endedAt));
+      syncDanceOpenRecordState(previous);
+      setRecoveringRecordId(null);
+      setRecoveryError("No se pudo guardar la recuperación. Inténtalo de nuevo.");
+      return;
+    }
+
+    const now = currentInstant();
+    const report = merged.runReport;
+    const resume = matchingSnapshot
+      ? getResumeElapsed({ ...matchingSnapshot, record: merged }, now)
+      : { elapsedMs: report?.durationMs ?? 0, running: false };
+    const elapsed = Math.max(report?.durationMs ?? 0, resume.elapsedMs);
+    const wasStarted = Boolean(report?.timerStartedAt)
+      || matchingSnapshot?.timerState === "running"
+      || matchingSnapshot?.timerState === "paused"
+      || elapsed > 0;
+
+    if (resume.running && matchingSnapshot) {
+      elapsedBeforeRun.current = matchingSnapshot.elapsedBeforeMs;
+      runStartedAt.current = matchingSnapshot.runStartedAtMs;
+      setElapsedMs(elapsed);
+      setTimerState("running");
+    } else {
+      elapsedBeforeRun.current = elapsed;
+      runStartedAt.current = null;
+      setElapsedMs(elapsed);
+      setTimerState(wasStarted ? "paused" : "idle");
+    }
+
+    if (danceProduction) {
+      const launchedIds = (report?.cueLaunches ?? [])
+        .map((launch) => launch.cueId)
+        .filter((cueId, index, all) => all.indexOf(cueId) === index);
+      danceLaunchedIdsRef.current = launchedIds;
+      setDanceLaunchedIds(launchedIds);
+      launchedCountRef.current = launchedIds.length;
+      setLaunchedCount(launchedIds.length);
+
+      const notReached = matchingSnapshot?.notReachedCueIds ?? [];
+      setDanceNotReachedIds(notReached);
+      useDanceRuntimeStore.getState().setNotReachedIds(notReached);
+      setExecutionMode("show");
+
+      // Rebuild the live runtime: tracks frozen at their last mirrored instant
+      // (or still running after a short reload) and a show clock placed in the
+      // past so `getShowActiveMs(now)` matches the recovered duration.
+      const runtime = useDanceRuntimeStore.getState();
+      runtime.restoreSession({
+        productionId: merged.productionId,
+        showSample: elapsed > 0 || resume.running
+          ? {
+            startedAt: new Date(now - elapsed).toISOString(),
+            elapsedBeforeMs: 0,
+            ...(resume.running ? {} : { pausedAt: new Date(now).toISOString() }),
+          }
+          : null,
+        trackRuntimes: matchingSnapshot?.trackRuntimes ?? {},
+        notReachedIds: notReached,
+        savedAtMs: matchingSnapshot?.savedAtMs ?? now,
+        keepRunning: resume.running,
+      });
+    } else {
+      const launched = report?.launchedCueCount ?? 0;
+      launchedCountRef.current = launched;
+      setLaunchedCount(launched);
+    }
+
+    setProductionSelectionLocked(true);
+    setDanceFinishedReportId(null);
+    setActiveTab("operation");
+    setRecoveringRecordId(null);
+    announceMilestone("Función reanudada");
+    await reloadPreviousOpenRecords();
+  };
+
+  /** Closes a recovered run without reopening it, keeping all saved data. */
+  const handleCloseRecoverable = async (record: Performance): Promise<void> => {
+    if (!record.runReport || record.runReport.endedAt) return;
+    if (!window.confirm(
+      `¿Finalizar la función "${record.title}" del ${record.date} ${record.time}? `
+      + "Se guardará con el tiempo registrado hasta ahora.",
+    )) {
+      return;
+    }
+
+    setRecoveringRecordId(record.id);
+    setRecoveryError(null);
+    const now = currentInstant();
+    const closed = closeOpenRecord({
+      performance: record,
+      elapsedMs: record.runReport.durationMs ?? 0,
+      now,
+    });
+    try {
+      await savePerformance(closed);
+    } catch (closeError) {
+      console.error(closeError);
+      setRecoveryError("No se pudo finalizar la función. Inténtalo de nuevo.");
+      setRecoveringRecordId(null);
+      return;
+    }
+
+    clearPerformanceSessionFor(record.productionId, record.id);
+    setLocalSession(loadPerformanceSession(record.productionId));
+    setRecoveringRecordId(null);
+    announceMilestone("Función finalizada");
+    await reloadPreviousOpenRecords();
+  };
+
+  /** Deletes a recovered run after an explicit confirmation. */
+  const handleDiscardRecoverable = async (record: Performance): Promise<void> => {
+    if (!window.confirm(
+      `Se eliminará definitivamente la función "${record.title}" del ${record.date} `
+      + `${record.time} y todo su progreso guardado. ¿Continuar?`,
+    )) {
+      return;
+    }
+
+    setRecoveringRecordId(record.id);
+    setRecoveryError(null);
+    try {
+      await deletePerformance(record.id);
+    } catch (discardError) {
+      console.error(discardError);
+      setRecoveryError("No se pudo descartar la función. Inténtalo de nuevo.");
+      setRecoveringRecordId(null);
+      return;
+    }
+
+    clearPerformanceSessionFor(record.productionId, record.id);
+    setLocalSession(loadPerformanceSession(record.productionId));
+    setRecoveringRecordId(null);
+    announceMilestone("Función descartada");
+    await reloadPreviousOpenRecords();
+  };
+
+  /** Closes the current standard run early, without waiting for the last cue. */
+  const handleFinishStandardRun = async (): Promise<void> => {
+    const current = performanceRecordRef.current;
+    if (!current?.runReport || current.runReport.endedAt) return;
+    if (timerState === "finished") return;
+
+    const now = currentInstant();
+    const elapsed = getElapsedAt(runStartedAt.current, elapsedBeforeRun.current, now);
+    const closed = closeOpenRecord({ performance: current, elapsedMs: elapsed, now });
+    const saved = await persistPerformance(closed);
+    if (!saved) {
+      // The save failed: the run is still open on the server, so the UI must
+      // keep it open too (and the mirror must not be left empty).
+      performanceRecordRef.current = current;
+      setSessionRecordId(current.id);
+      setSessionRecordOpen(true);
+      syncDanceOpenRecordState(current);
+      mirrorOpenSession(current);
+      setRunSaveError("No se pudo finalizar la función. Inténtalo de nuevo.");
+      return;
+    }
+
+    runStartedAt.current = null;
+    elapsedBeforeRun.current = elapsed;
+    setElapsedMs(elapsed);
+    setTimerState("finished");
+    setProductionSelectionLocked(false);
+    setDanceFinishedReportId(closed.id);
+    announceMilestone("Función finalizada");
+    await reloadPreviousOpenRecords();
+  };
+
+  /** Discards the current standard run and returns to an idle session. */
+  const handleDiscardStandardRun = async (): Promise<void> => {
+    const current = performanceRecordRef.current;
+    if (!current?.runReport || current.runReport.endedAt) return;
+    if (!window.confirm(
+      "Se anulará esta función: se borrará su registro y no contará en métricas ni en informes.",
+    )) {
+      return;
+    }
+
+    try {
+      await deletePerformance(current.id);
+    } catch (discardError) {
+      console.error(discardError);
+      setRunSaveError("No se pudo descartar la función. Inténtalo de nuevo.");
+      return;
+    }
+
+    clearPerformanceSessionFor(current.productionId, current.id);
+    setLocalSession(loadPerformanceSession(current.productionId));
+    performanceRecordRef.current = null;
+    setSessionRecordId(null);
+    setSessionRecordOpen(false);
+    syncDanceOpenRecordState(null);
+    runStartedAt.current = null;
+    elapsedBeforeRun.current = 0;
+    setElapsedMs(0);
+    launchedCountRef.current = 0;
+    setLaunchedCount(0);
+    setTimerState("idle");
+    setProductionSelectionLocked(false);
+    breakStartedAtRef.current = null;
+    setBreakStartedAt(null);
+    setBreakElapsedMs(0);
+    setDanceFinishedReportId(null);
+    setRunSaveError(null);
+    announceMilestone("Función descartada");
+    await reloadPreviousOpenRecords();
+  };
+
   /** Shared by the mode badge only: a confirmed toggle starts a fresh session. */
   const resetDanceExecution = (nextMode: "rehearsal" | "show"): void => {
     const now = currentInstant();
+    const previousRecord = performanceRecordRef.current;
+    if (previousRecord) clearPerformanceSessionFor(previousRecord.productionId, previousRecord.id);
+    setLocalSession(null);
     setTimerState("idle");
     setElapsedMs(0);
     runStartedAt.current = null;
@@ -607,6 +990,8 @@ export function OperationMode() {
     launchedCountRef.current = 0;
     setLaunchedCount(0);
     performanceRecordRef.current = null;
+    setSessionRecordId(null);
+    setSessionRecordOpen(false);
     syncDanceOpenRecordState(null);
     setProductionSelectionLocked(false);
     setDanceLaunchedIds([]);
@@ -726,6 +1111,7 @@ export function OperationMode() {
       timerState !== "idle" ||
       isStartingFunctionRef.current ||
       isLaunchingRef.current ||
+      mustRecoverBeforeStart ||
       !selectedProduction ||
       !cues?.length
     ) {
@@ -754,6 +1140,8 @@ export function OperationMode() {
     if (!saved) {
       if (performanceRecordRef.current?.id === performance.id) {
         performanceRecordRef.current = previousPerformance;
+        setSessionRecordId(previousPerformance?.id ?? null);
+        setSessionRecordOpen(Boolean(previousPerformance?.runReport && !previousPerformance.runReport.endedAt));
         syncDanceOpenRecordState(previousPerformance);
       }
       if (!hasOpenRecord) setProductionSelectionLocked(false);
@@ -956,6 +1344,13 @@ export function OperationMode() {
     // enough, because React state updates are asynchronous.
     if (isLaunchingRef.current) return;
 
+    // An earlier function of this production is still open. Launching now would
+    // create a second, parallel record and make the first one harder to close.
+    if (mustRecoverBeforeStart) {
+      setRecoveryError("Hay una función sin cerrar. Reanúdala, finalízala o descártala antes de continuar.");
+      return;
+    }
+
     if (danceProduction) {
       if (!cues || timerState === "finished") return;
       const cue = cueOverride ?? danceCandidate;
@@ -1066,6 +1461,8 @@ export function OperationMode() {
 
       const revertDanceLaunch = () => {
         performanceRecordRef.current = previousRecord;
+        setSessionRecordId(previousRecord?.id ?? null);
+        setSessionRecordOpen(Boolean(previousRecord?.runReport && !previousRecord.runReport.endedAt));
         syncDanceOpenRecordState(previousRecord);
         if (isFirstLaunch) setProductionSelectionLocked(false);
         isLaunchingRef.current = false;
@@ -1164,6 +1561,8 @@ export function OperationMode() {
     //   memory stay aligned and the production selection keeps its lock.
     const revertFailedLaunch = () => {
       performanceRecordRef.current = previousRecord;
+      setSessionRecordId(previousRecord?.id ?? null);
+      setSessionRecordOpen(Boolean(previousRecord?.runReport && !previousRecord.runReport.endedAt));
       syncDanceOpenRecordState(previousRecord);
       if (isFirstLaunch) setProductionSelectionLocked(false);
       isLaunchingRef.current = false;
@@ -1274,6 +1673,8 @@ export function OperationMode() {
       if (!saved) {
         // The open record, the production lock and the running clocks stay put.
         performanceRecordRef.current = record;
+        setSessionRecordId(record.id);
+        setSessionRecordOpen(true);
         syncDanceOpenRecordState(record);
         setRunSaveError(DANCE_FINISH_ERROR);
         return;
@@ -1301,7 +1702,7 @@ export function OperationMode() {
       setProductionSelectionLocked(false);
       setDanceFinishedReportId(closed.id);
       announceMilestone("Función finalizada");
-      await reloadDancePreviousOpenRecords();
+      await reloadPreviousOpenRecords();
     } finally {
       isFinishingDanceRef.current = false;
     }
@@ -1331,7 +1732,7 @@ export function OperationMode() {
       pendingDanceLaunchRef.current = null;
       resetDanceExecution("show");
       announceMilestone("Función descartada");
-      await reloadDancePreviousOpenRecords();
+      await reloadPreviousOpenRecords();
     } finally {
       isDiscardingDanceRef.current = false;
     }
@@ -1368,7 +1769,7 @@ export function OperationMode() {
     setDanceNotReachedIds([]);
     setDanceSelectedCueId(null);
     setDanceFinishedReportId(null);
-    setDancePreviousOpenRecords([]);
+    setPreviousOpenRecords([]);
     setIsRecordLogOpen(false);
     pendingDanceLaunchRef.current = null;
     setBreakStartedAt(null);
@@ -1394,6 +1795,8 @@ export function OperationMode() {
       props: false,
     });
     performanceRecordRef.current = null;
+    setSessionRecordId(null);
+    setSessionRecordOpen(false);
     syncDanceOpenRecordState(null);
     setExecutionMode(null);
     setRunSaveError(null);
@@ -1531,6 +1934,12 @@ export function OperationMode() {
     : cues?.slice(Math.max(0, launchedCount - 2), launchedCount) ?? [];
   const nextCue = danceProduction ? danceLaunchCue : cues?.[launchedCount];
   const launchCueReason = (() => {
+    if (timerState === "idle" && !sessionRecordOpen && !openRecordsLoaded) {
+      return "Comprobando si hay funciones sin cerrar…";
+    }
+    if (mustRecoverBeforeStart) {
+      return "Hay una función sin cerrar. Reanúdala, finalízala o descártala antes de continuar.";
+    }
     if (timerState === "finished") return "La función ya ha finalizado.";
     if (isLaunchingCue) return "Espera a que termine el lanzamiento anterior.";
     if (!nextCue) return "No hay ninguna cue pendiente de lanzar.";
@@ -1548,6 +1957,12 @@ export function OperationMode() {
   const canStartFunction = Boolean(selectedProductionId && cues?.length);
   // T10/A2: every disabled control exposes the reason next to it.
   const startFunctionReason = (() => {
+    if (timerState === "idle" && !sessionRecordOpen && !openRecordsLoaded) {
+      return "Comprobando si hay funciones sin cerrar…";
+    }
+    if (mustRecoverBeforeStart) {
+      return "Hay una función sin cerrar. Reanúdala, finalízala o descártala antes de iniciar otra.";
+    }
     if (timerState === "finished") return "La función ya ha finalizado.";
     if (isStartingFunction) return "Iniciando la función.";
     if (isLaunchingCue) return "Espera a que termine el lanzamiento.";
@@ -1606,6 +2021,55 @@ export function OperationMode() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [activeScriptCue?.id, isLibretoOpen, scriptPage, totalScriptPages]);
+
+  // Standard productions close on the last cue, but a run must also be
+  // closable early: leaving the screen is not a reason to keep it open forever.
+  const standardCierreSection = !danceProduction && sessionRecordId ? (
+    <section
+      aria-label="Cierre de función"
+      className="rounded-2xl border border-slate-700 bg-slate-950 p-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-cyan-200">Cierre de función</h3>
+        {!sessionRecordOpen && (
+          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+            Finalizada
+          </span>
+        )}
+      </div>
+      {!sessionRecordOpen ? (
+        <Link
+          href={`/reportes/imprimir?performance=${encodeURIComponent(sessionRecordId)}`}
+          className="mt-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-600 bg-slate-900 px-4 py-2 text-sm font-semibold text-cyan-200 hover:border-cyan-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+        >
+          Ver informe
+        </Link>
+      ) : (
+        <>
+          <p className="mt-2 text-xs leading-5 text-slate-400">
+            La función sigue abierta. Puedes finalizarla cuando quieras sin esperar
+            a lanzar la última cue; el tiempo y las cues lanzadas se conservan.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => void handleFinishStandardRun()}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+            >
+              Finalizar función
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDiscardStandardRun()}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-200 hover:bg-rose-500/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+            >
+              Descartar función
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  ) : null;
 
   // The closing panel lives in the right column, under the preparation panel.
   // It is rendered here once and placed in the control rail only when the
@@ -1671,17 +2135,11 @@ export function OperationMode() {
         className="mt-4 rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-2"
       >
         <p className="text-xs font-semibold text-slate-300">Registros de sesiones anteriores</p>
-        {dancePreviousOpenRecords.length === 0 ? (
-          <p className="mt-1 text-xs text-slate-400">No hay registros de sesiones anteriores.</p>
-        ) : (
-          <ul className="mt-1 space-y-1">
-            {dancePreviousOpenRecords.map((record) => (
-              <li key={record.id} className="text-xs text-slate-400">
-                registro de una sesión anterior: {record.title} · {record.date} {record.time}
-              </li>
-            ))}
-          </ul>
-        )}
+        <p className="mt-1 text-xs text-slate-400">
+          {hasRecoverableRecords
+            ? "Las funciones sin cerrar aparecen arriba, con opciones para reanudarlas, finalizarlas o descartarlas."
+            : "No hay registros de sesiones anteriores."}
+        </p>
       </div>
     </section>
   ) : null;
@@ -1768,6 +2226,83 @@ export function OperationMode() {
         )}
       </div>
 
+      {hasRecoverableRecords && (
+        <section
+          aria-labelledby="recovery-title"
+          className="mb-5 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4"
+        >
+          <div className="flex items-start gap-3">
+            <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+            <div className="min-w-0">
+              <h2 id="recovery-title" className="text-sm font-semibold text-amber-100">
+                Función sin cerrar
+              </h2>
+              <p className="mt-1 text-sm leading-6 text-amber-100/85">
+                Se guardó el progreso de estas funciones. Reanúdalas donde las dejaste,
+                finalízalas para conservar sus datos o descártalas si no deben contar.
+              </p>
+            </div>
+          </div>
+          <ul className="mt-4 space-y-3">
+            {recoverableRecords.map(({ record, localOnly }) => {
+              const launched = record.runReport?.cueLaunches?.length
+                ?? record.runReport?.launchedCueCount
+                ?? 0;
+              const isBusy = recoveringRecordId === record.id;
+              return (
+                <li
+                  key={record.id}
+                  className="rounded-xl border border-amber-500/25 bg-slate-950/60 p-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-medium text-white">{record.title}</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {record.date} · {record.time} · {launched}/{record.total} cues ·{" "}
+                        {formatElapsedTime(record.runReport?.durationMs ?? 0)}
+                        {localOnly ? " · guardada solo en este navegador" : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleResumeOpenRecord(record)}
+                        disabled={isBusy}
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-wait disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
+                      >
+                        <Play className="h-4 w-4" />
+                        {isBusy ? "Recuperando…" : "Reanudar"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCloseRecoverable(record)}
+                        disabled={isBusy}
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/20 disabled:cursor-wait disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        Finalizar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDiscardRecoverable(record)}
+                        disabled={isBusy}
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-200 hover:bg-rose-500/20 disabled:cursor-wait disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Descartar
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {recoveryError && (
+            <p role="alert" className="mt-3 text-sm text-rose-300">{recoveryError}</p>
+          )}
+        </section>
+      )}
+
       <div className={`grid gap-5 ${
         isLibretoOpen
           ? "min-h-0 flex-1 grid-rows-[minmax(0,65fr)_minmax(0,35fr)] md:grid-cols-[minmax(0,1.85fr)_minmax(17rem,1fr)] md:grid-rows-1"
@@ -1819,6 +2354,7 @@ export function OperationMode() {
                     isStartingFunction ||
                     isLaunchingCue ||
                     breakStartedAt !== null ||
+                    mustRecoverBeforeStart ||
                     (timerState === "idle" && !canStartFunction)
                   }
                   aria-label={
@@ -2013,7 +2549,7 @@ export function OperationMode() {
 
           {/* With the libreto open the right column is hidden, so the closing
               controls stay reachable at the end of this rail. */}
-          {isLibretoOpen && cierreSection}
+          {isLibretoOpen && (cierreSection ?? standardCierreSection)}
 
           {showOperationTabs && (
             <div role="tablist" aria-label="Pestañas de función" className="flex flex-wrap gap-3 border-b border-slate-700">
@@ -2252,6 +2788,7 @@ export function OperationMode() {
                             type="button"
                             disabled={
                               isLaunchingCue || timerState === "finished" || !nextCue
+                              || mustRecoverBeforeStart
                               || Boolean(danceProduction && danceLaunchDisabledReason)
                             }
                             onClick={() => void handleLaunchCue(danceProduction ? danceLaunchCue : undefined)}
@@ -2469,6 +3006,7 @@ export function OperationMode() {
           </section>
 
           {cierreSection}
+          {!cierreSection && standardCierreSection}
         </div>
         )}
       </div>

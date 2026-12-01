@@ -29,6 +29,19 @@ export interface DanceRuntimeState {
   getTrackActiveMs(trackId: string, now: number): number;
   getTrackState(trackId: string, now: number): TrackState;
   setNotReachedIds(ids: string[]): void;
+  /**
+   * Rebuilds the live runtime from a mirrored session. Running samples are
+   * frozen at `savedAtMs` unless `keepRunning` is set, so reopening the app
+   * after a crash never counts the time the browser was closed.
+   */
+  restoreSession(input: {
+    productionId: string;
+    showSample: ClockSample | null;
+    trackRuntimes: Record<string, TrackRuntime>;
+    notReachedIds: string[];
+    savedAtMs: number;
+    keepRunning: boolean;
+  }): void;
   resetAll(now: number): void;                      // salir/finalizar/descartar
 }
 
@@ -203,6 +216,30 @@ export const useDanceRuntimeStore = create<DanceRuntimeState>((set, get) => ({
   },
 
   setNotReachedIds: (ids) => set({ notReachedIds: [...ids] }),
+
+  restoreSession: (input) => set(() => {
+    const { productionId, showSample, trackRuntimes, notReachedIds, savedAtMs, keepRunning } = input;
+    const frozenAt = new Date(
+      Number.isFinite(savedAtMs) ? Math.max(0, savedAtMs) : 0,
+    ).toISOString();
+
+    const restoredTracks: Record<string, TrackRuntime> = {};
+    for (const [trackId, runtime] of Object.entries(trackRuntimes)) {
+      if (!runtime) continue;
+      restoredTracks[trackId] = runtime.status === "En marcha" && !keepRunning && runtime.sample
+        ? { ...runtime, status: "Pausado", sample: { ...runtime.sample, pausedAt: frozenAt } }
+        : runtime;
+    }
+
+    return {
+      productionId,
+      showSample: showSample && !keepRunning && !showSample.pausedAt
+        ? { ...showSample, pausedAt: frozenAt }
+        : showSample,
+      trackRuntimes: restoredTracks,
+      notReachedIds: [...notReachedIds],
+    };
+  }),
 
   resetAll: (now) => {
     void now;

@@ -1,13 +1,21 @@
 "use client";
 
-import { FileDown, FileText, Printer } from "lucide-react";
+import { FileDown, FileText, Printer, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { ReportCreator } from "@/components/reports/report-creator";
 import { Card } from "@/components/ui/card";
-import { getIncidents, getPerformances, getProductions, subscribeDataChanges } from "@/lib/data-service";
+import {
+  deletePerformance,
+  getIncidents,
+  getPerformances,
+  getProductions,
+  subscribeDataChanges,
+} from "@/lib/data-service";
+import { clearPerformanceSessionFor } from "@/lib/performance-session";
 import type { Incident, Performance, Production } from "@/lib/types";
+import { useUiStore } from "@/store/ui-store";
 
 export default function ReportesPage() {
   const [performances, setPerformances] = useState<Performance[]>([]);
@@ -16,6 +24,9 @@ export default function ReportesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [openReportId, setOpenReportId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const setActiveProjectId = useUiStore((state) => state.setSelectedProjectId);
 
   useEffect(() => {
     let active = true;
@@ -40,6 +51,35 @@ export default function ReportesPage() {
     const unsubscribe = subscribeDataChanges(() => { void load(); });
     return () => { active = false; unsubscribe(); };
   }, []);
+
+  const handleDelete = async (performance: Performance): Promise<void> => {
+    const isOpen = Boolean(performance.runReport && !performance.runReport.endedAt);
+    const message = isOpen
+      ? `La función "${performance.title}" todavía está abierta. Si la eliminas `
+        + "perderás todo su progreso y no podrá reanudarse. ¿Eliminar de todas formas?"
+      : `¿Eliminar el reporte de "${performance.title}" del ${performance.date}? `
+        + "Esta acción no se puede deshacer.";
+    if (!window.confirm(message)) return;
+
+    setDeletingId(performance.id);
+    setDeleteError(null);
+    try {
+      await deletePerformance(performance.id);
+      clearPerformanceSessionFor(performance.productionId, performance.id);
+      setPerformances((current) => current.filter((item) => item.id !== performance.id));
+      if (openReportId === performance.id) setOpenReportId(null);
+    } catch (error) {
+      console.error(error);
+      setDeleteError(`No se pudo eliminar el reporte de "${performance.title}".`);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleContinue = (performance: Performance): void => {
+    // The operation screen shows the recovery panel for this production.
+    setActiveProjectId(performance.productionId);
+  };
 
   const productionsById = new Map(productions.map((production) => [production.id, production]));
   const sortedPerformances = performances.slice().reverse();
@@ -98,7 +138,7 @@ export default function ReportesPage() {
         ) : (
           <ul className="mt-3 divide-y divide-slate-800">
             {sortedPerformances.map((performance) => {
-              const isOpen = performance.runReport?.endedAt === undefined;
+              const isOpen = Boolean(performance.runReport && !performance.runReport.endedAt);
               const isDance = performance.runReport?.mode === "show";
               return (
                 <li key={performance.id} className="py-3 first:pt-0 last:pb-0">
@@ -115,6 +155,16 @@ export default function ReportesPage() {
                         <span className="rounded-full border border-amber-600/60 px-2 py-0.5 text-xs text-amber-300">
                           En curso
                         </span>
+                      )}
+                      {isOpen && (
+                        <Link
+                          href="/modo-funcion"
+                          onClick={() => handleContinue(performance)}
+                          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-600/50 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-200 outline-none hover:bg-emerald-500/20 focus-visible:ring-2 focus-visible:ring-emerald-400"
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                          Continuar función
+                        </Link>
                       )}
                       {isDance && (
                         <Link
@@ -133,12 +183,25 @@ export default function ReportesPage() {
                         isOpen={openReportId === performance.id}
                         onOpenChange={(open) => setOpenReportId(open ? performance.id : null)}
                       />
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(performance)}
+                        disabled={deletingId === performance.id}
+                        aria-label={`Eliminar el reporte de ${performance.title}`}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm font-medium text-rose-200 outline-none hover:bg-rose-500/20 disabled:cursor-wait disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-rose-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        {deletingId === performance.id ? "Eliminando…" : "Eliminar"}
+                      </button>
                     </div>
                   </div>
                 </li>
               );
             })}
           </ul>
+        )}
+        {deleteError && (
+          <p role="alert" className="mt-3 text-sm text-rose-300">{deleteError}</p>
         )}
       </section>
     </div>
