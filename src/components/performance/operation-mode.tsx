@@ -798,6 +798,20 @@ export function OperationMode() {
       setTimerState(wasStarted ? "paused" : "idle");
     }
 
+    // A break that was open when the app stopped is still open in the record.
+    // Restoring it lets the user close it instead of leaving a 0 ms gap.
+    const openBreak = (report?.breaks ?? []).filter((item) => !item.endedAt).at(-1);
+    const openBreakStartedAt = openBreak ? Date.parse(openBreak.startedAt) : Number.NaN;
+    if (Number.isFinite(openBreakStartedAt)) {
+      breakStartedAtRef.current = openBreakStartedAt;
+      setBreakStartedAt(openBreakStartedAt);
+      setBreakElapsedMs(Math.max(0, now - openBreakStartedAt));
+    } else {
+      breakStartedAtRef.current = null;
+      setBreakStartedAt(null);
+      setBreakElapsedMs(0);
+    }
+
     if (danceProduction) {
       const launchedIds = (report?.cueLaunches ?? [])
         .map((launch) => launch.cueId)
