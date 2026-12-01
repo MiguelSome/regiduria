@@ -1,13 +1,12 @@
 "use client";
 
-import { liveQuery } from "dexie";
 import { FileDown, FileText, Printer } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { ReportCreator } from "@/components/reports/report-creator";
 import { Card } from "@/components/ui/card";
-import { getIncidents, getPerformances, getProductions } from "@/lib/data-service";
+import { getIncidents, getPerformances, getProductions, subscribeDataChanges } from "@/lib/data-service";
 import type { Incident, Performance, Production } from "@/lib/types";
 
 export default function ReportesPage() {
@@ -19,22 +18,27 @@ export default function ReportesPage() {
   const [openReportId, setOpenReportId] = useState<string | null>(null);
 
   useEffect(() => {
-    const subscription = liveQuery(() =>
-      Promise.all([getPerformances(), getProductions(), getIncidents()]),
-    ).subscribe({
-      next: ([nextPerformances, nextProductions, nextIncidents]) => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [nextPerformances, nextProductions, nextIncidents] = await Promise.all([
+          getPerformances(), getProductions(), getIncidents(),
+        ]);
+        if (!active) return;
         setPerformances(nextPerformances);
         setProductions(nextProductions);
         setIncidents(nextIncidents);
         setIsLoading(false);
         setLoadError(false);
-      },
-      error: () => {
+      } catch {
+        if (!active) return;
         setIsLoading(false);
         setLoadError(true);
-      },
-    });
-    return () => subscription.unsubscribe();
+      }
+    };
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const productionsById = new Map(productions.map((production) => [production.id, production]));

@@ -1,10 +1,9 @@
 "use client";
 
-import { liveQuery } from "dexie";
 import { useEffect, useState } from "react";
 
 import { InicioPanels } from "@/components/dashboard/inicio-panels";
-import { getAllCues, getPerformances, getProductions } from "@/lib/data-service";
+import { getAllCues, getPerformances, getProductions, subscribeDataChanges } from "@/lib/data-service";
 import type { Cue, Performance, Production } from "@/lib/types";
 
 export default function HomePage() {
@@ -13,20 +12,23 @@ export default function HomePage() {
   const [performances, setPerformances] = useState<Performance[]>([]);
 
   useEffect(() => {
-    const subscription = liveQuery(() =>
-      Promise.all([getProductions(), getAllCues(), getPerformances()]),
-    ).subscribe({
-      next: ([nextProductions, nextCues, nextPerformances]) => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [nextProductions, nextCues, nextPerformances] = await Promise.all([
+          getProductions(), getAllCues(), getPerformances(),
+        ]);
+        if (!active) return;
         setProductions(nextProductions);
         setCues(nextCues);
         setPerformances(nextPerformances);
-      },
-      error: (error: unknown) => {
+      } catch (error) {
         console.error(error);
-      },
-    });
-
-    return () => subscription.unsubscribe();
+      }
+    };
+    void load();
+    const unsubscribe = subscribeDataChanges(() => { void load(); });
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   return (
