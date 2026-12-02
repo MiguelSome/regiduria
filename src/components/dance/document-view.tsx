@@ -579,6 +579,7 @@ export function DocumentView({ print = false }: DocumentViewProps) {
   return (
     <div
       id={print ? "print-sheet" : undefined}
+      data-paper={print ? "" : undefined}
       className={print ? "space-y-4 bg-white p-6 text-slate-900" : "space-y-5"}
     >
       <span className="sr-only" role="status" aria-live="polite">{announcement}</span>

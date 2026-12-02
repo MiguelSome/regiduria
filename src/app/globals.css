@@ -1,9 +1,22 @@
 @import "tailwindcss";
+@import "./light-theme.css";
 
 :root {
   color-scheme: dark;
   --background: #020617;
   --foreground: #e2e8f0;
+  --app-gradient-from: #020617;
+  --app-gradient-to: #0f172a;
+  --app-glow: rgba(34, 211, 238, 0.14);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --background: #f8fafc;
+  --foreground: #0f172b;
+  --app-gradient-from: #f8fafc;
+  --app-gradient-to: #e7edf5;
+  --app-glow: rgba(8, 145, 178, 0.12);
 }
 
 * {
@@ -18,8 +31,8 @@ html {
 body {
   min-height: 100vh;
   background:
-    radial-gradient(circle at top, rgba(34, 211, 238, 0.14), transparent 28%),
-    linear-gradient(180deg, #020617 0%, #0f172a 100%);
+    radial-gradient(circle at top, var(--app-glow), transparent 28%),
+    linear-gradient(180deg, var(--app-gradient-from) 0%, var(--app-gradient-to) 100%);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
@@ -31,13 +44,13 @@ a {
 
 ::selection {
   background-color: rgba(34, 211, 238, 0.4);
-  color: white;
+  color: var(--foreground);
 }
 
 /* T10 A1: high contrast keeps the closed band palette and AA text on dark fills. */
 [data-dance-contrast="high"] .dance-band-frame {
   border-width: 2px;
-  color: #fff;
+  color: var(--color-slate-50);
 }
 
 [data-dance-contrast="high"] .dance-band-frame[data-band="red"] {

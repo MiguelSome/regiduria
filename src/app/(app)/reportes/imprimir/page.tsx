@@ -15,7 +15,7 @@ type ReportState =
 
 function MessageSheet({ message }: { message: string }) {
   return (
-    <div id="print-sheet" className="bg-white p-6 text-slate-900">
+    <div id="print-sheet" data-paper className="bg-white p-6 text-slate-900">
       <p className="text-sm">{message}</p>
     </div>
   );

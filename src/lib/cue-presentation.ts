@@ -32,16 +32,16 @@ export const cueComponentOptions = cueTypeOptions.filter(
 );
 
 const cueColorClasses: Record<CueType, string> = {
-  LX: "border-yellow-300 bg-yellow-300 text-slate-950",
-  SON: "border-green-400 bg-green-600 text-white",
-  MOV: "border-blue-400 bg-blue-600 text-white",
-  PREVENIR: "border-orange-400 bg-orange-500 text-slate-950",
-  PROY: "border-gray-400 bg-gray-600 text-white",
-  "ENT/MUT": "border-gray-300 bg-gray-200 text-slate-900",
-  UT: "border-blue-800 bg-blue-950 text-blue-100",
-  SIM: "border-green-400 bg-green-600 text-white",
-  AVISO: "border-pink-300 bg-pink-500 text-white",
-  VEST: "border-slate-400 bg-slate-600 text-white",
+  LX: "cue-chip border-yellow-300 bg-yellow-300 text-slate-950",
+  SON: "cue-chip border-green-400 bg-green-600 text-white",
+  MOV: "cue-chip border-blue-400 bg-blue-600 text-white",
+  PREVENIR: "cue-chip border-orange-400 bg-orange-500 text-slate-950",
+  PROY: "cue-chip border-gray-400 bg-gray-600 text-white",
+  "ENT/MUT": "cue-chip border-gray-300 bg-gray-200 text-slate-900",
+  UT: "cue-chip border-blue-800 bg-blue-950 text-blue-100",
+  SIM: "cue-chip border-green-400 bg-green-600 text-white",
+  AVISO: "cue-chip border-pink-300 bg-pink-500 text-white",
+  VEST: "cue-chip border-slate-400 bg-slate-600 text-white",
 };
 
 export function getCueColorClasses(type: CueType): string {

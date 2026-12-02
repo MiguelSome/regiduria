@@ -20,6 +20,22 @@ const FONT_SCALE_FACTORS = {
   "muy-grande": "1.5",
 } as const;
 
+const THEME_STORAGE_KEY = "regiduria:theme";
+
+function applyThemeToDocument(isDark: boolean) {
+  const theme = isDark ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.classList.toggle("dark", isDark);
+}
+
+function storeThemePreference(isDark: boolean) {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, isDark ? "dark" : "light");
+  } catch {
+    // Storage unavailable: the theme still applies for this visit.
+  }
+}
+
 type AuthUser = { id: string; email: string; username: string };
 
 export function AppShell({ children, user }: { children: React.ReactNode; user: AuthUser }) {
@@ -36,10 +52,31 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
   const [productions, setProductions] = useState<Production[]>([]);
   const [isProductionsLoading, setIsProductionsLoading] = useState(true);
   const [productionLoadError, setProductionLoadError] = useState<string | null>(null);
+  const skipNextThemeSyncRef = useRef(true);
   const preferencesRequestRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDark);
+    let saved: string | null = null;
+    try {
+      saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    } catch {
+      // Storage unavailable: fall back to the system preference.
+    }
+    const prefersLight = window.matchMedia?.("(prefers-color-scheme: light)").matches ?? false;
+    const nextIsDark = saved === "light" ? false : saved === "dark" ? true : !prefersLight;
+    if (nextIsDark !== useUiStore.getState().isDark) {
+      useUiStore.getState().setTheme(nextIsDark);
+    }
+    applyThemeToDocument(nextIsDark);
+  }, []);
+
+  useEffect(() => {
+    // The mount effect above already applied the stored preference.
+    if (skipNextThemeSyncRef.current) {
+      skipNextThemeSyncRef.current = false;
+      return;
+    }
+    applyThemeToDocument(isDark);
   }, [isDark]);
 
   useEffect(() => {
@@ -162,8 +199,12 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
               </label>
               <Button
                 type="button"
-                aria-label="Alternar tema oscuro"
-                onClick={toggleTheme}
+                aria-label={isDark ? "Cambiar a modo día" : "Cambiar a modo noche"}
+                title={isDark ? "Cambiar a modo día" : "Cambiar a modo noche"}
+                onClick={() => {
+                  storeThemePreference(!isDark);
+                  toggleTheme();
+                }}
                 className={cn(
                   "h-10 w-10 shrink-0 rounded-full border-slate-700 bg-slate-900 p-0 text-slate-200",
                   isDark ? "text-amber-300" : "text-slate-200",
@@ -214,7 +255,7 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
             </nav>
             <div className="hidden shrink-0 items-center gap-2 rounded-full border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 lg:flex">
               <span className="text-cyan-300">{user.username}</span>
-              <span className="text-slate-600">·</span>
+              <span className="text-slate-400">·</span>
               <span>Sesión activa</span>
             </div>
           </div>

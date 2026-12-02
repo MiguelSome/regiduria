@@ -68,10 +68,10 @@ function getMarkerColor(
   includedTypes?: readonly CueComponentType[],
 ) {
   if (category === "act") {
-    return { className: "border-violet-300 bg-violet-600 text-white", style: undefined };
+    return { className: "cue-chip border-violet-300 bg-violet-600 text-white", style: undefined };
   }
   if (category === "scene") {
-    return { className: "border-amber-300 bg-amber-500 text-slate-950", style: undefined };
+    return { className: "cue-chip border-amber-300 bg-amber-500 text-slate-950", style: undefined };
   }
 
   const type = cueType ?? "LX";

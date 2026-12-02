@@ -498,7 +498,7 @@ export function CueManager() {
               <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Lista</p>
               <h2 className="mt-2 text-xl font-semibold text-white">Cues por producción</h2>
             </div>
-            <div className="shrink-0 rounded-full border border-cyan-500/20 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-300">
+            <div className="shrink-0 rounded-full border border-cyan-500/20 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-200">
               {visibleCues.length} cues
             </div>
           </div>
