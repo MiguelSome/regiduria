@@ -22,6 +22,7 @@ import {
   cueTypeOptions,
   getCueColorClasses,
   getCueMixedColorStyle,
+  getScriptLabelMarkerColor,
 } from "@/lib/cue-presentation";
 import {
   getCueIdentifierPattern,
@@ -60,26 +61,6 @@ function getCategoryLabel(category: ScriptLabelCategory): string {
   if (category === "act") return "Acto";
   if (category === "scene") return "Escena";
   return "Cue";
-}
-
-function getMarkerColor(
-  category: ScriptLabelCategory,
-  cueType?: CueType,
-  includedTypes?: readonly CueComponentType[],
-) {
-  if (category === "act") {
-    return { className: "cue-chip border-violet-300 bg-violet-600 text-white", style: undefined };
-  }
-  if (category === "scene") {
-    return { className: "cue-chip border-amber-300 bg-amber-500 text-slate-950", style: undefined };
-  }
-
-  const type = cueType ?? "LX";
-  const style = getCueMixedColorStyle(type, includedTypes);
-  return {
-    className: `${getCueColorClasses(type)} ${style ? "border-white/70" : ""}`,
-    style,
-  };
 }
 
 const hiddenLabelDepartments = new Set<DepartmentName>([
@@ -733,7 +714,7 @@ export function LibretoViewer() {
                   />
                   <div className="pointer-events-none absolute inset-0">
                     {labelsOnPage.map((label) => {
-                      const markerColor = getMarkerColor(
+                      const markerColor = getScriptLabelMarkerColor(
                         label.category,
                         label.cueType,
                         label.includedTypes,

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpenText, ChevronDown, ChevronUp, FileText } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 
-import type { ScriptDocument } from "@/lib/types";
+import type { ScriptDocument, ScriptLabel } from "@/lib/types";
+import { getScriptLabelMarkerColor } from "@/lib/cue-presentation";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
@@ -16,6 +17,7 @@ interface ScriptPagePreviewProps {
   onPageCountChange: (pageCount: number) => void;
   cueIdentifier?: string;
   cueHasPage?: boolean;
+  labels?: ScriptLabel[];
 }
 
 export function ScriptPagePreview({
@@ -26,6 +28,7 @@ export function ScriptPagePreview({
   onPageCountChange,
   cueIdentifier,
   cueHasPage = false,
+  labels = [],
 }: ScriptPagePreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [loadedPdf, setLoadedPdf] = useState<{
@@ -124,6 +127,8 @@ export function ScriptPagePreview({
     onPageChange(Math.min(totalPages, Math.max(1, page)));
   };
 
+  const labelsOnPage = labels.filter((label) => label.page === pageNumber);
+
   return (
     <section
       id="libreto-performance-view"
@@ -200,12 +205,42 @@ export function ScriptPagePreview({
             Cargando libreto…
           </p>
         ) : (
-          <div className="mx-auto w-full max-w-[900px]">
+          <div className="relative mx-auto w-full max-w-[900px]">
             <canvas
               ref={canvasRef}
               aria-label={`Página ${pageNumber} del libreto`}
               className="block h-auto w-full rounded-md border border-slate-300 bg-white shadow-xl"
             />
+            {labelsOnPage.length > 0 && (
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10">
+                {labelsOnPage.map((label) => {
+                  const markerColor = getScriptLabelMarkerColor(
+                    label.category,
+                    label.cueType,
+                    label.includedTypes,
+                  );
+                  return (
+                    <span
+                      key={label.id}
+                      className={`pointer-events-none absolute max-w-36 -translate-x-1/2 -translate-y-1/2 truncate rounded-full border px-2 py-1 text-[10px] font-bold shadow-lg ${markerColor.className}`}
+                      style={{
+                        left: `${label.x * 100}%`,
+                        top: `${label.y * 100}%`,
+                        ...markerColor.style,
+                      }}
+                    >
+                      {label.category === "cue"
+                        ? `${label.cueIdentifier ?? `${label.cueType ?? "CUE"}-…`}${
+                            label.cueType === "SIM" && label.includedTypes?.length
+                              ? ` · ${label.includedTypes.join("+")}`
+                              : ""
+                          }`
+                        : `${label.category === "act" ? "ACT" : "ESC"} · ${label.title}`}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

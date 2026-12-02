@@ -2341,6 +2341,7 @@ export function OperationMode() {
               onPageCountChange={setTotalScriptPages}
               cueIdentifier={activeScriptCue?.identifier}
               cueHasPage={activeScriptCuePage !== undefined}
+              labels={scriptLabels}
             />
           </div>
         )}
@@ -2567,10 +2568,6 @@ export function OperationMode() {
               </div>
             )}
           </section>
-
-          {/* With the libreto open the right column is hidden, so the closing
-              controls stay reachable at the end of this rail. */}
-          {isLibretoOpen && (cierreSection ?? standardCierreSection)}
 
           {showOperationTabs && (
             <div role="tablist" aria-label="Pestañas de función" className="flex flex-wrap gap-3 border-b border-slate-700">
@@ -2900,6 +2897,10 @@ export function OperationMode() {
               )}
             </section>
           )}
+
+          {/* With the libreto open the right column is hidden, so the closing
+              controls sit right under the cue sequence instead. */}
+          {isLibretoOpen && (cierreSection ?? standardCierreSection)}
 
           {/* Tracks go under the cues: in function mode cues and the clock are
               the primary surface, and a sound cue can start a track in place. */}

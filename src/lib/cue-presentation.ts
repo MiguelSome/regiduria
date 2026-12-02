@@ -1,4 +1,9 @@
-import type { CueComponentType, CueType, DepartmentName } from "@/lib/types";
+import type {
+  CueComponentType,
+  CueType,
+  DepartmentName,
+  ScriptLabelCategory,
+} from "@/lib/types";
 
 export const cueDepartmentByType: Record<CueType, DepartmentName> = {
   LX: "Iluminación",
@@ -46,6 +51,27 @@ const cueColorClasses: Record<CueType, string> = {
 
 export function getCueColorClasses(type: CueType): string {
   return cueColorClasses[type];
+}
+
+/** Marker colours for the labels pinned over a script page. */
+export function getScriptLabelMarkerColor(
+  category: ScriptLabelCategory,
+  cueType?: CueType,
+  includedTypes?: readonly CueComponentType[],
+) {
+  if (category === "act") {
+    return { className: "cue-chip border-violet-300 bg-violet-600 text-white", style: undefined };
+  }
+  if (category === "scene") {
+    return { className: "cue-chip border-amber-300 bg-amber-500 text-slate-950", style: undefined };
+  }
+
+  const type = cueType ?? "LX";
+  const style = getCueMixedColorStyle(type, includedTypes);
+  return {
+    className: `${getCueColorClasses(type)} ${style ? "border-white/70" : ""}`,
+    style,
+  };
 }
 
 const cueColorValues: Record<CueComponentType, string> = {
