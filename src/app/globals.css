@@ -47,6 +47,30 @@ a {
   color: var(--foreground);
 }
 
+/* The previous cue stays on screen as a small, muted marker. It re-enters on
+ * every launch so the change is noticeable without drawing attention away
+ * from the cue about to go. */
+@keyframes cue-passed-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cue-passed {
+  animation: cue-passed-in 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cue-passed {
+    animation: none;
+  }
+}
+
 /* T10 A1: high contrast keeps the closed band palette and AA text on dark fills. */
 [data-dance-contrast="high"] .dance-band-frame {
   border-width: 2px;

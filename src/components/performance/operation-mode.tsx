@@ -1943,9 +1943,16 @@ export function OperationMode() {
     }
   }, [danceProduction, danceFinishedReportId, danceMode, timerState]);
 
-  const launchedCues = danceProduction
-    ? danceSequence.filter((cue) => danceLaunchedIds.includes(cue.id)).slice(-2)
-    : cues?.slice(Math.max(0, launchedCount - 2), launchedCount) ?? [];
+  // Once a cue is launched it leaves the main stack: only the most recent one
+  // stays as a small, muted marker so the operator can confirm what just went.
+  const lastDanceLaunchedId = danceLaunchedIds[danceLaunchedIds.length - 1];
+  const previousLaunchedCue = danceProduction
+    ? (lastDanceLaunchedId
+        ? danceSequence.find((cue) => cue.id === lastDanceLaunchedId) ?? null
+        : null)
+    : launchedCount > 0
+      ? cues?.[launchedCount - 1] ?? null
+      : null;
   const nextCue = danceProduction ? danceLaunchCue : cues?.[launchedCount];
   const launchCueReason = (() => {
     if (timerState === "idle" && !sessionRecordOpen && !openRecordsLoaded) {
@@ -2717,37 +2724,33 @@ export function OperationMode() {
                     </div>
                   )}
 
-                  <ol className="space-y-2">
-                    {launchedCues.map((cue) => (
-                      <li
-                        key={cue.id}
-                        className="flex items-start justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3"
+                  {previousLaunchedCue && (
+                    <div
+                      key={previousLaunchedCue.id}
+                      aria-label={`Cue anterior lanzada: ${previousLaunchedCue.identifier}`}
+                      className="cue-passed flex min-w-0 items-center gap-2.5 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/40 px-3 py-2"
+                    >
+                      <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0 text-emerald-400/80" />
+                      <CueTypeBadge
+                        type={previousLaunchedCue.type}
+                        includedTypes={previousLaunchedCue.includedTypes}
+                        className="shrink-0 scale-95 px-2 py-0.5 opacity-70"
                       >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <CueTypeBadge
-                              type={cue.type}
-                              includedTypes={cue.includedTypes}
-                              className="px-2 py-0.5"
-                            >
-                              {cue.type}
-                            </CueTypeBadge>
-                            <span className="font-semibold text-white">{cue.identifier}</span>
-                          </div>
-                          <p className="mt-1 text-sm text-slate-300">{cue.description}</p>
-                          {cue.pie?.trim() && (
-                            <p className="mt-1 text-xs text-cyan-200">
-                              <span className="font-semibold">Pie:</span> {cue.pie}
-                            </p>
-                          )}
-                        </div>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-emerald-300">
-                          <CheckCircle2 className="h-4 w-4" />
-                          Lanzado
+                        {previousLaunchedCue.type}
+                      </CueTypeBadge>
+                      <span className="min-w-0 truncate text-sm font-semibold text-slate-300">
+                        {previousLaunchedCue.identifier}
+                      </span>
+                      {previousLaunchedCue.description && (
+                        <span className="hidden min-w-0 truncate text-xs text-slate-400 sm:inline">
+                          {previousLaunchedCue.description}
                         </span>
-                      </li>
-                    ))}
-                  </ol>
+                      )}
+                      <span className="ml-auto shrink-0 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                        Lanzada
+                      </span>
+                    </div>
+                  )}
 
                   {nextCue ? (
                     <div className="rounded-2xl border border-rose-500/50 bg-rose-500/5 p-4">
