@@ -2003,6 +2003,12 @@ export function OperationMode() {
     : undefined;
   const activeScriptCue = nextCue ?? cues?.[launchedCount - 1];
   const activeScriptCuePage = getCueScriptPage(activeScriptCue, scriptLabels);
+  const activeScriptLabelId =
+    scriptLabels.find((label) => label.id === activeScriptCue?.scriptLabelId)?.id ??
+    scriptLabels.find(
+      (label) => label.category === "cue" && label.cueId === activeScriptCue?.id,
+    )?.id ??
+    null;
   const requestedScriptPage =
     manualScriptPage.cueId === activeScriptCue?.id
       ? manualScriptPage.page
@@ -2342,6 +2348,7 @@ export function OperationMode() {
               cueIdentifier={activeScriptCue?.identifier}
               cueHasPage={activeScriptCuePage !== undefined}
               labels={scriptLabels}
+              activeLabelId={activeScriptLabelId}
             />
           </div>
         )}

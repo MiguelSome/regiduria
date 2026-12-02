@@ -18,6 +18,7 @@ interface ScriptPagePreviewProps {
   cueIdentifier?: string;
   cueHasPage?: boolean;
   labels?: ScriptLabel[];
+  activeLabelId?: string | null;
 }
 
 export function ScriptPagePreview({
@@ -29,6 +30,7 @@ export function ScriptPagePreview({
   cueIdentifier,
   cueHasPage = false,
   labels = [],
+  activeLabelId = null,
 }: ScriptPagePreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [loadedPdf, setLoadedPdf] = useState<{
@@ -219,10 +221,14 @@ export function ScriptPagePreview({
                     label.cueType,
                     label.includedTypes,
                   );
+                  const isActiveLabel = label.id === activeLabelId;
                   return (
                     <span
                       key={label.id}
-                      className={`pointer-events-none absolute max-w-36 -translate-x-1/2 -translate-y-1/2 truncate rounded-full border px-2 py-1 text-[10px] font-bold shadow-lg ${markerColor.className}`}
+                      data-active-cue-label={isActiveLabel ? "true" : undefined}
+                      className={`pointer-events-none absolute max-w-36 -translate-x-1/2 -translate-y-1/2 truncate rounded-full border px-2 py-1 text-[10px] font-bold shadow-lg ${markerColor.className}${
+                        isActiveLabel ? " cue-label-active z-20" : ""
+                      }`}
                       style={{
                         left: `${label.x * 100}%`,
                         top: `${label.y * 100}%`,

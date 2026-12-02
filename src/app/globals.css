@@ -71,6 +71,38 @@ a {
   }
 }
 
+/* The cue currently in play is the one the operator must find on paper. A rose
+ * ring with a dark inner edge reads over the white page without overriding the
+ * cue's own colour code. */
+@keyframes cue-label-active-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgba(2, 6, 23, 0.9),
+      0 0 14px 2px rgba(244, 63, 94, 0.55);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(2, 6, 23, 0.9),
+      0 0 24px 5px rgba(244, 63, 94, 0.85);
+  }
+}
+
+.cue-label-active {
+  outline: 3px solid #f43f5e;
+  outline-offset: 3px;
+  animation: cue-label-active-pulse 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cue-label-active {
+    animation: none;
+    box-shadow:
+      0 0 0 2px rgba(2, 6, 23, 0.9),
+      0 0 16px 2px rgba(244, 63, 94, 0.7);
+  }
+}
+
 /* T10 A1: high contrast keeps the closed band palette and AA text on dark fills. */
 [data-dance-contrast="high"] .dance-band-frame {
   border-width: 2px;
