@@ -143,6 +143,13 @@ export const scriptLabelSchema = z
     }
   });
 
+export const moveScriptLabelSchema = z.object({
+  id: z.string().min(1),
+  page: z.number().int().positive(),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+});
+
 export const incidentSchema = z.object({
   id: z.string(),
   productionId: z.string(),

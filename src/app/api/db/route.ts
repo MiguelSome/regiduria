@@ -8,6 +8,7 @@ import {
   dancePreferencesSchema,
   danceTrackSchema,
   incidentSchema,
+  moveScriptLabelSchema,
   performanceSchema,
   productionSchema,
   scheduleTemplateSchema,
@@ -273,6 +274,15 @@ async function handleAction(userId: string, action: string, args: unknown[]) {
       await prisma.scriptLabel.delete({ where: { id: label.id } });
       await updateDocumentCues(userId, label.documentId);
       return null;
+    }
+    case "moveScriptLabel": {
+      const draft = moveScriptLabelSchema.parse(args[0]);
+      const label = await prisma.scriptLabel.findFirst({ where: { id: draft.id, production: { ownerId: userId } } });
+      if (!label) throw new Error("No se encontró la etiqueta.");
+      await prisma.scriptLabel.update({ where: { id: label.id }, data: { page: draft.page, x: draft.x, y: draft.y } });
+      await updateDocumentCues(userId, label.documentId);
+      const row = await prisma.scriptLabel.findFirst({ where: { id: label.id, production: { ownerId: userId } } });
+      return row ? mapScriptLabel(row) : null;
     }
     case "getNextScriptCueIdentifier": {
       const [documentId, productionId, page, x, y, cueType] = args as [string, string, number, number, number, CueType];

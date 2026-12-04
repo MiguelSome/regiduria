@@ -129,6 +129,7 @@ export async function deleteScriptDocument(productionId: string): Promise<void> 
 
 export async function saveScriptLabel(draft: ScriptLabelDraft): Promise<ScriptLabel> { const r = await api<ScriptLabel>("saveScriptLabel", draft); emitDataChange(); return r; }
 export async function deleteScriptLabel(id: string): Promise<void> { await api("deleteScriptLabel", id); emitDataChange(); }
+export async function moveScriptLabel(id: string, page: number, x: number, y: number): Promise<ScriptLabel> { const r = await api<ScriptLabel>("moveScriptLabel", { id, page, x, y }); emitDataChange(); return r; }
 export async function getNextScriptCueIdentifier(documentId: string, productionId: string, page: number, x: number, y: number, cueType: CueType): Promise<string> {
   return api("getNextScriptCueIdentifier", documentId, productionId, page, x, y, cueType);
 }

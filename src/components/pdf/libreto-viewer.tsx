@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { ChangeEvent, FormEvent, MouseEvent } from "react";
+import type {
+  ChangeEvent,
+  FormEvent,
+  MouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -36,6 +41,7 @@ import {
   getNextScriptCueIdentifier,
   getScriptDocument,
   getScriptLabels,
+  moveScriptLabel,
   renameScriptDocument,
   saveScriptDocument,
   saveScriptLabel,
@@ -110,6 +116,19 @@ export function LibretoViewer() {
   const [error, setError] = useState<string | null>(null);
   const [clickedPoint, setClickedPoint] = useState<ClickedPoint | null>(null);
   const [selectedLabelId, setSelectedLabelId] = useState<string | null>(null);
+  const [draggingLabel, setDraggingLabel] = useState<{ id: string; page: number; x: number; y: number } | null>(null);
+  const dragStateRef = useRef<{
+    id: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    page: number;
+    currentX: number;
+    currentY: number;
+    holdTimer: ReturnType<typeof setTimeout> | null;
+    active: boolean;
+  } | null>(null);
+  const suppressLabelClickRef = useRef(false);
   const [expandedDepartment, setExpandedDepartment] = useState<DepartmentName | null>(null);
   const [expandedAct, setExpandedAct] = useState<string | null>(null);
   const [labelSection, setLabelSection] = useState<LabelSection | null>(null);
@@ -321,6 +340,7 @@ export function LibretoViewer() {
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
 
+    cancelLabelDrag();
     setClickedPoint({
       page: pageNumber,
       x: Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width)),
@@ -336,6 +356,154 @@ export function LibretoViewer() {
     setLabelTitle("");
     setLabelPie("");
   };
+
+  const cancelLabelDrag = () => {
+    const state = dragStateRef.current;
+    if (state?.holdTimer) clearTimeout(state.holdTimer);
+    dragStateRef.current = null;
+    setDraggingLabel(null);
+  };
+
+  const pointFromPointer = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return null;
+    return {
+      x: Math.min(1, Math.max(0, (clientX - bounds.left) / bounds.width)),
+      y: Math.min(1, Math.max(0, (clientY - bounds.top) / bounds.height)),
+    };
+  };
+
+  const handleLabelPointerDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    label: ScriptLabel,
+  ) => {
+    if (event.button !== 0) return;
+    cancelLabelDrag();
+    suppressLabelClickRef.current = false;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const holdTimer = setTimeout(() => {
+      const state = dragStateRef.current;
+      if (!state || state.id !== label.id) return;
+      state.active = true;
+      state.holdTimer = null;
+      setClickedPoint(null);
+      setSelectedLabelId(label.id);
+      setDraggingLabel({
+        id: label.id,
+        page: state.page,
+        x: state.currentX,
+        y: state.currentY,
+      });
+    }, 280);
+    dragStateRef.current = {
+      id: label.id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      page: label.page,
+      currentX: label.x,
+      currentY: label.y,
+      holdTimer,
+      active: false,
+    };
+  };
+
+  const handleLabelPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const state = dragStateRef.current;
+    if (!state) return;
+
+    if (!state.active) {
+      const distance = Math.hypot(
+        event.clientX - state.startClientX,
+        event.clientY - state.startClientY,
+      );
+      if (distance > 6 && state.holdTimer) {
+        clearTimeout(state.holdTimer);
+        state.holdTimer = null;
+      }
+      return;
+    }
+
+    event.preventDefault();
+    const point = pointFromPointer(event.clientX, event.clientY);
+    if (!point) return;
+    state.currentX = point.x;
+    state.currentY = point.y;
+    setDraggingLabel({
+      id: state.id,
+      page: state.page,
+      x: point.x,
+      y: point.y,
+    });
+  };
+
+  const handleLabelPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const state = dragStateRef.current;
+    if (!state) return;
+    if (state.holdTimer) clearTimeout(state.holdTimer);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragStateRef.current = null;
+
+    if (!state.active) {
+      setDraggingLabel(null);
+      return;
+    }
+
+    suppressLabelClickRef.current = true;
+    setDraggingLabel(null);
+    void persistLabelPosition(state.id, state.page, state.currentX, state.currentY);
+  };
+
+  const handleLabelPointerCancel = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    cancelLabelDrag();
+  };
+
+  const persistLabelPosition = async (id: string, page: number, x: number, y: number) => {
+    const label = labels.find((item) => item.id === id);
+    if (!label) return;
+    const hasMoved =
+      label.page !== page ||
+      Math.abs(label.x - x) > 0.0005 ||
+      Math.abs(label.y - y) > 0.0005;
+    if (!hasMoved) return;
+
+    setLabels((current) =>
+      current.map((item) => (item.id === id ? { ...item, page, x, y } : item)),
+    );
+    try {
+      await moveScriptLabel(id, page, x, y);
+      if (scriptDocument) {
+        const [nextLabels, productionCues] = await Promise.all([
+          getScriptLabels(scriptDocument.id),
+          getCuesByProduction(production.id),
+        ]);
+        setLabels(nextLabels);
+        setCues(productionCues);
+      }
+      setError(null);
+    } catch (moveError) {
+      console.error(moveError);
+      setError("No se pudo mover la etiqueta. Inténtalo de nuevo.");
+      if (scriptDocument) {
+        setLabels(await getScriptLabels(scriptDocument.id));
+      }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      const state = dragStateRef.current;
+      if (state?.holdTimer) clearTimeout(state.holdTimer);
+      dragStateRef.current = null;
+    };
+  }, []);
 
   const handleCueTypeSelect = async (nextType: CueType) => {
     if (!clickedPoint || !scriptDocument) return;
@@ -501,6 +669,11 @@ export function LibretoViewer() {
   };
 
   const selectedLabel = labels.find((label) => label.id === selectedLabelId);
+  const isCueEditing =
+    Boolean(clickedPoint) ||
+    labelSection === "cues" ||
+    category === "cue" ||
+    selectedLabel?.category === "cue";
   const labelsOnPage = labels.filter((label) => label.page === pageNumber);
   const currentPageLabel = pdfDoc ? `Pág. ${pageNumber} de ${totalPages}` : "Sin documento";
   const libretoName = scriptDocument
@@ -683,7 +856,7 @@ export function LibretoViewer() {
         <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="mb-4 flex items-center justify-between gap-3 text-sm text-slate-300">
             <span>{currentPageLabel}</span>
-            <span>{pdfDoc ? "Pulsa en la página para añadir una etiqueta" : "Sin documento"}</span>
+            <span>{pdfDoc ? "Pulsa para añadir · Mantén pulsada una etiqueta para moverla" : "Sin documento"}</span>
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-100 p-3 shadow-inner">
@@ -710,15 +883,53 @@ export function LibretoViewer() {
                     ref={canvasRef}
                     onClick={handlePageClick}
                     aria-label={`Página ${pageNumber} del libreto. Pulsa para añadir una etiqueta.`}
-                    className="block h-auto w-full cursor-crosshair rounded-lg border border-slate-300 bg-white"
+                    className={`block h-auto w-full rounded-lg border border-slate-300 bg-white ${
+                      isCueEditing ? "script-pencil-cursor" : "cursor-crosshair"
+                    }`}
                   />
                   <div className="pointer-events-none absolute inset-0">
+                    {clickedPoint && clickedPoint.page === pageNumber && (() => {
+                      const markerColor = getScriptLabelMarkerColor(
+                        category,
+                        category === "cue" ? cueType : undefined,
+                        includedTypes,
+                      );
+                      const text =
+                        category === "cue"
+                          ? `${cueIdentifier || `${cueType}-…`}${
+                              cueType === "SIM" && includedTypes.length
+                                ? ` · ${includedTypes.join("+")}`
+                                : ""
+                            }`
+                          : category === "act"
+                            ? "ACT"
+                            : category === "scene"
+                              ? "ESC"
+                              : "Nueva";
+                      return (
+                        <span
+                          data-pending-script-label="true"
+                          aria-hidden="true"
+                          className={`absolute max-w-36 -translate-x-1/2 -translate-y-1/2 truncate rounded-full border border-dashed px-2 py-1 text-[10px] font-bold shadow-lg ${markerColor.className}`}
+                          style={{
+                            left: `${clickedPoint.x * 100}%`,
+                            top: `${clickedPoint.y * 100}%`,
+                            ...markerColor.style,
+                          }}
+                        >
+                          {text}
+                        </span>
+                      );
+                    })()}
                     {labelsOnPage.map((label) => {
                       const markerColor = getScriptLabelMarkerColor(
                         label.category,
                         label.cueType,
                         label.includedTypes,
                       );
+                      const isDragging = draggingLabel?.id === label.id;
+                      const markerX = isDragging ? draggingLabel.x : label.x;
+                      const markerY = isDragging ? draggingLabel.y : label.y;
                       return (
                       <button
                         key={label.id}
@@ -728,17 +939,31 @@ export function LibretoViewer() {
                             ? ` · ${label.includedTypes.join(" + ")}`
                             : ""
                         }`}
-                        title={`${getCategoryLabel(label.category)} · ${label.title}`}
+                        title={`${getCategoryLabel(label.category)} · ${label.title} · Mantén pulsada para moverla`}
+                        onPointerDown={(event) => handleLabelPointerDown(event, label)}
+                        onPointerMove={handleLabelPointerMove}
+                        onPointerUp={handleLabelPointerUp}
+                        onPointerCancel={handleLabelPointerCancel}
                         onClick={() => {
+                          if (suppressLabelClickRef.current) {
+                            suppressLabelClickRef.current = false;
+                            return;
+                          }
                           setClickedPoint(null);
                           setSelectedLabelId(label.id);
                         }}
-                        className={`pointer-events-auto absolute max-w-36 -translate-x-1/2 -translate-y-1/2 truncate rounded-full border px-2 py-1 text-[10px] font-bold shadow-lg ${markerColor.className} ${
+                        className={`pointer-events-auto absolute max-w-36 -translate-x-1/2 -translate-y-1/2 touch-none select-none truncate rounded-full border px-2 py-1 text-[10px] font-bold shadow-lg ${markerColor.className} ${
+                          isDragging
+                            ? "z-20 cursor-grabbing shadow-xl"
+                            : isCueEditing
+                              ? "script-pencil-cursor"
+                              : "cursor-pointer"
+                        } ${
                           selectedLabelId === label.id ? "ring-2 ring-white ring-offset-2 ring-offset-slate-900" : ""
                         }`}
                         style={{
-                          left: `${label.x * 100}%`,
-                          top: `${label.y * 100}%`,
+                          left: `${markerX * 100}%`,
+                          top: `${markerY * 100}%`,
                           ...markerColor.style,
                         }}
                       >

@@ -55,7 +55,7 @@ export function getCueColorClasses(type: CueType): string {
 
 /** Marker colours for the labels pinned over a script page. */
 export function getScriptLabelMarkerColor(
-  category: ScriptLabelCategory,
+  category: ScriptLabelCategory | "" | null | undefined,
   cueType?: CueType,
   includedTypes?: readonly CueComponentType[],
 ) {
@@ -64,6 +64,9 @@ export function getScriptLabelMarkerColor(
   }
   if (category === "scene") {
     return { className: "cue-chip border-amber-300 bg-amber-500 text-slate-950", style: undefined };
+  }
+  if (!category || (category === "cue" && !cueType)) {
+    return { className: "cue-chip border-slate-300 bg-slate-600 text-white", style: undefined };
   }
 
   const type = cueType ?? "LX";
