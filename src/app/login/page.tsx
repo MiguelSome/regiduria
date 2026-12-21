@@ -7,8 +7,21 @@ import { getCurrentUser } from "@/lib/auth/auth";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage() {
+function safeNext(value: string | string[] | undefined): string | undefined {
+  const candidate = Array.isArray(value) ? value[0] : value;
+  return candidate && candidate.startsWith("/") && !candidate.startsWith("//")
+    ? candidate
+    : undefined;
+}
+
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   const user = await getCurrentUser();
+  const params = await searchParams;
+  const next = safeNext(params.next);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-12">
@@ -28,10 +41,10 @@ export default async function LoginPage() {
             </p>
             <div className="flex flex-wrap gap-2">
               <Link
-                href="/"
+                href={next ?? "/"}
                 className="inline-flex items-center justify-center rounded-md border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-50 transition hover:bg-emerald-500/25"
               >
-                Ir al programa
+                Continuar
               </Link>
               <form action={logoutAction}>
                 <Button type="submit" className="border-emerald-400/40 bg-emerald-500/15 text-emerald-50 hover:bg-emerald-500/25">
@@ -42,7 +55,7 @@ export default async function LoginPage() {
           </div>
         ) : null}
 
-        <LoginForm />
+        <LoginForm next={next} />
       </div>
     </div>
   );

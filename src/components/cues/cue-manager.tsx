@@ -21,6 +21,7 @@ import {
   getCueIdentifierType,
   getNextCueIdentifier,
 } from "@/lib/cue-identifiers";
+import { canCreateCue, canEditCue, roleFromProductionAccess } from "@/lib/auth/permissions";
 import {
   deleteCue,
   getCueById,
@@ -185,6 +186,14 @@ export function CueManager() {
   const activeProjectId = useUiStore((state) => state.selectedProjectId);
   const setActiveProjectId = useUiStore((state) => state.setSelectedProjectId);
   const selectedProductionId = activeProjectId;
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const selectedProduction = projects.find((project) => project.id === selectedProductionId);
+  const role = roleFromProductionAccess(selectedProduction?.access);
+  const isOwner = role?.kind === "owner";
+  const memberDepartment = role?.kind === "department" ? role.department : null;
+  const isFormReadOnly = form.id !== "" && !canEditCue(role, form);
+  const canSaveForm = form.id !== "" ? canEditCue(role, form) : canCreateCue(role, form.department);
 
   const loadData = useCallback(async () => {
     const nextProjects = await getProductions();
@@ -383,6 +392,15 @@ export function CueManager() {
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedProductionId) return;
+    setFormError(null);
+    if (form.id ? !canEditCue(role, form) : !canSaveForm) {
+      setFormError(
+        memberDepartment
+          ? `Solo puedes ${form.id ? "editar" : "crear"} cues del departamento ${memberDepartment}.`
+          : "No tienes permisos para guardar este cue.",
+      );
+      return;
+    }
 
     // Untouched timing is passed through verbatim: saving only notes must keep
     // the exact track, offset, absolute time and alert (CL45, RF31, RF35).
@@ -418,6 +436,7 @@ export function CueManager() {
 
   /** Swaps a cue with its visible neighbour and renumbers the whole production. */
   const handleMoveCue = async (cue: Cue, direction: -1 | 1): Promise<void> => {
+    if (!isOwner) return;
     const visibleIndex = visibleCues.findIndex((item) => item.id === cue.id);
     const neighbor = visibleCues[visibleIndex + direction];
     if (!neighbor) return;
@@ -445,6 +464,7 @@ export function CueManager() {
   };
 
   const handleDelete = async (cue: Cue) => {
+    if (!canEditCue(role, cue)) return;
     const message = cue.scriptDocumentId
       ? "Se eliminará también su etiqueta en el libreto y se ajustarán los números siguientes. ¿Quieres continuar?"
       : "¿Quieres borrar este cue?";
@@ -473,7 +493,7 @@ export function CueManager() {
         )}
       </div>
 
-      {isDanceProject && selectedProductionId && (
+      {isDanceProject && selectedProductionId && isOwner && (
         <Card className="mb-6 border-cyan-900/60 bg-slate-900/80">
           {trackLoadError && (
             <p role="alert" className="mb-3 text-sm text-amber-300">{trackLoadError}</p>
@@ -484,6 +504,7 @@ export function CueManager() {
             cues={productionCues}
             mode="rehearsal"
             variant="management"
+            canEditTracks={isOwner}
             notReachedIds={[]}
             onTracksChanged={() => void reloadDanceData()}
           />
@@ -545,7 +566,9 @@ export function CueManager() {
                   ? "Esta producción aún no tiene cues. Crea uno para empezar."
                   : `No hay cues de tipo ${selectedType} en esta producción.`}
             </p>
-          ) : visibleCues.map((cue, index) => (
+          ) : visibleCues.map((cue, index) => {
+            const editable = canEditCue(role, cue);
+            return (
             <div key={cue.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -574,42 +597,56 @@ export function CueManager() {
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Button type="button" onClick={() => setForm(cue)} className="border-slate-700 bg-slate-900 text-slate-100">
-                  Editar
+                <Button
+                  type="button"
+                  onClick={() => setForm(cue)}
+                  disabled={!editable}
+                  title={editable ? undefined : "Solo puedes editar los cues de tu departamento."}
+                  className="border-slate-700 bg-slate-900 text-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {editable ? "Editar" : "Solo lectura"}
                 </Button>
-                <Button type="button" onClick={() => void handleDelete(cue)} className="border-rose-500/20 bg-rose-500/10 text-rose-200">
+                <Button
+                  type="button"
+                  onClick={() => void handleDelete(cue)}
+                  disabled={!editable}
+                  className="border-rose-500/20 bg-rose-500/10 text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
+                >
                   <Trash2 className="mr-2 h-4 w-4" />
                   Borrar
                 </Button>
-                <div
-                  role="group"
-                  aria-label={`Reordenar cue ${cue.identifier}`}
-                  className="ml-auto flex items-center gap-2"
-                >
-                  <Button
-                    type="button"
-                    aria-label={`Subir cue ${cue.identifier}`}
-                    title="Subir cue"
-                    disabled={index === 0}
-                    onClick={() => void handleMoveCue(cue, -1)}
-                    className="border-slate-700 bg-slate-900 px-3 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
+                {isOwner && (
+                  <div
+                    role="group"
+                    aria-label={`Reordenar cue ${cue.identifier}`}
+                    className="ml-auto flex items-center gap-2"
                   >
-                    <ArrowUp className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    aria-label={`Bajar cue ${cue.identifier}`}
-                    title="Bajar cue"
-                    disabled={index === visibleCues.length - 1}
-                    onClick={() => void handleMoveCue(cue, 1)}
-                    className="border-slate-700 bg-slate-900 px-3 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <ArrowDown className="h-4 w-4" />
-                  </Button>
-                </div>
+                    <Button
+                      type="button"
+                      aria-label={`Subir cue ${cue.identifier}`}
+                      title="Subir cue"
+                      disabled={index === 0}
+                      onClick={() => void handleMoveCue(cue, -1)}
+                      className="border-slate-700 bg-slate-900 px-3 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      aria-label={`Bajar cue ${cue.identifier}`}
+                      title="Bajar cue"
+                      disabled={index === visibleCues.length - 1}
+                      onClick={() => void handleMoveCue(cue, 1)}
+                      className="border-slate-700 bg-slate-900 px-3 text-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
 
@@ -625,9 +662,19 @@ export function CueManager() {
               Selecciona o crea un proyecto antes de añadir cues.
             </p>
           )}
+          {isFormReadOnly && (
+            <p id="cue-form-readonly-reason" role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+              Este cue pertenece a otro departamento. Puedes consultarlo, pero no editarlo.
+            </p>
+          )}
+          {formError && (
+            <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+              {formError}
+            </p>
+          )}
           <fieldset
-            disabled={!selectedProductionId}
-            aria-describedby={!selectedProductionId ? "cue-form-disabled-reason" : undefined}
+            disabled={!selectedProductionId || isFormReadOnly}
+            aria-describedby={!selectedProductionId ? "cue-form-disabled-reason" : isFormReadOnly ? "cue-form-readonly-reason" : undefined}
             className="space-y-4 disabled:opacity-50"
           >
           <div className="grid gap-4 md:grid-cols-2">
@@ -753,8 +800,9 @@ export function CueManager() {
               <span>Departamento</span>
               <select
                 value={form.department}
+                disabled={!isOwner}
                 onChange={(event) => setField("department", event.target.value as Cue["department"])}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none disabled:opacity-60"
               >
                 <option value="Iluminación">Iluminación</option>
                 <option value="Sonido">Sonido</option>
@@ -922,18 +970,32 @@ export function CueManager() {
             </p>
           )}
 
+          {!form.id && memberDepartment && !canSaveForm && (
+            <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              Tu departamento es {memberDepartment}. Elige un tipo de cue que pertenezca a tu departamento para poder guardarlo.
+            </p>
+          )}
+
           <div className="flex items-center gap-3 pt-2">
             <Button
               type="submit"
-              disabled={form.type === "SIM" && (form.includedTypes?.length ?? 0) < 2}
-              className="border-cyan-500/30 bg-cyan-500/10 text-cyan-200"
+              disabled={(form.type === "SIM" && (form.includedTypes?.length ?? 0) < 2) || !canSaveForm}
+              className="border-cyan-500/30 bg-cyan-500/10 text-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Save className="mr-2 h-4 w-4" />
               Guardar cue
             </Button>
             <Button
               type="button"
-              onClick={() => setForm({ ...emptyCue, productionId: selectedProductionId })}
+              onClick={() => {
+                setFormError(null);
+                setForm({
+                  ...emptyCue,
+                  productionId: selectedProductionId,
+                  department: memberDepartment ?? emptyCue.department,
+                });
+                setTimingDraft(draftFromCue(emptyCue));
+              }}
               className="border-slate-700 bg-slate-900 text-slate-100"
             >
               Nuevo

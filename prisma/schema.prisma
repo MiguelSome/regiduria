@@ -56,6 +56,7 @@ model User {
   updatedAt    DateTime      @updatedAt
   sessions     Session[]
   productions  Production[]
+  memberships  ProductionMember[]
   templates    ScheduleTemplate[]
   preferences  DancePreferences?
 }
@@ -96,8 +97,41 @@ model Production {
   scriptDocument ScriptDocument?
   scriptLabels   ScriptLabel[]
   danceTracks    DanceTrack[]
+  members        ProductionMember[]
+  invitations    Invitation[]
 
   @@index([ownerId, title])
+}
+
+model ProductionMember {
+  id           String     @id @default(cuid())
+  productionId String
+  production   Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   String
+  canEdit      Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+
+  @@unique([productionId, userId])
+  @@index([userId])
+  @@index([productionId])
+}
+
+model Invitation {
+  id           String     @id @default(cuid())
+  productionId String
+  production   Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  email        String
+  department   String
+  canEdit      Boolean    @default(true)
+  tokenHash    String     @unique
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  createdAt    DateTime   @default(now())
+
+  @@index([productionId])
+  @@index([email])
 }
 
 model Cue {
@@ -178,7 +212,10 @@ model ScriptDocument {
   production   Production    @relation(fields: [productionId], references: [id], onDelete: Cascade)
   fileName     String
   displayName  String?
-  pdfData      Bytes
+  pdfData      Bytes?
+  storageKey   String?
+  mimeType     String?
+  size         Int?
   updatedAt    DateTime      @updatedAt
   createdAt    DateTime      @default(now())
   labels       ScriptLabel[]
@@ -222,6 +259,18 @@ model ScheduleTemplate {
   cues             Json     @default("[]")
 
   @@index([ownerId, name])
+}
+
+model LoginAttempt {
+  id          String    @id @default(cuid())
+  key         String    @unique
+  count       Int       @default(0)
+  windowStart DateTime  @default(now())
+  lockedUntil DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([updatedAt])
 }
 
 model DancePreferences {

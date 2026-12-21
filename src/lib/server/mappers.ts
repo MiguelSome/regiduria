@@ -95,16 +95,25 @@ export function mapPerformance(row: Row): Performance {
 }
 
 export function mapScriptDocument(row: Row): ScriptDocument {
-  const bytes = row.pdfData as Uint8Array;
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
+  // El PDF puede vivir en Blob (sin bytes en Postgres) o en la base de datos.
+  const bytes = row.pdfData as Uint8Array | null;
+  let pdfData: Blob;
+  if (bytes) {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    pdfData = new Blob([copy.buffer], { type: "application/pdf" });
+  } else {
+    pdfData = new Blob([], { type: "application/pdf" });
+  }
   return {
     id: asStr(row.id),
     productionId: asStr(row.productionId),
     fileName: asStr(row.fileName),
     displayName: asOptStr(row.displayName),
-    pdfData: new Blob([copy.buffer], { type: "application/pdf" }),
+    pdfData,
     updatedAt: asIso(row.updatedAt),
+    storage: row.storageKey ? "blob" : "database",
+    size: typeof row.size === "number" ? row.size : undefined,
   };
 }
 

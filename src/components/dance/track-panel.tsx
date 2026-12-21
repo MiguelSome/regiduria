@@ -20,6 +20,8 @@ export interface TrackPanelProps {
   cues: Cue[];
   mode: "rehearsal" | "show";
   variant?: "operation" | "management";
+  /** Solo el regidor edita la estructura de tracks; el resto puede operarlos en función. */
+  canEditTracks?: boolean;
   notReachedIds: string[];
   onTracksChanged: () => void;
   onTrackClosed?: (input: {
@@ -34,9 +36,11 @@ export interface TrackPanelProps {
 
 const MAX_START_MS = 24 * 3_600_000;
 const EDIT_LOCK_ID = "track-panel-show-edit-reason";
+const OWNER_LOCK_ID = "track-panel-owner-edit-reason";
 const FIRST_TRACK_REASON_ID = "track-panel-first-reason";
 const LAST_TRACK_REASON_ID = "track-panel-last-reason";
 const SHOW_START_REASON = "En función solo se puede iniciar el primer track Pendiente.";
+const OWNER_EDIT_REASON = "Solo el regidor puede editar la estructura de tracks.";
 const DURATION_ERROR = "Duración no válida. Usa mm:ss o h:mm:ss, con segundos entre 00 y 59 y mayor que cero.";
 const START_ERROR = "Inicio no válido. Usa un entero de milisegundos o mm:ss / h:mm:ss entre 00:00 y 24:00:00.";
 
@@ -133,6 +137,7 @@ export function TrackPanel({
   cues,
   mode,
   variant = "operation",
+  canEditTracks = true,
   notReachedIds,
   onTracksChanged,
   onTrackClosed,
@@ -354,6 +359,7 @@ export function TrackPanel({
   };
 
   function openNewDraft(): void {
+    if (!canEditTracks) return;
     const maxOrder = tracks.reduce((maximum, track) => Math.max(maximum, track.order), -1);
     setDraft({ title: "", duration: "", start: "", order: maxOrder + 1, notes: "" });
     setFormError(null);
@@ -361,6 +367,7 @@ export function TrackPanel({
   }
 
   function openEditDraft(track: DanceTrack): void {
+    if (!canEditTracks) return;
     setDraft(draftFromTrack(track));
     setFormError(null);
     setActionError(null);
@@ -368,7 +375,7 @@ export function TrackPanel({
 
   async function handleSaveDraft(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!draft || isSaving) return;
+    if (!canEditTracks || !draft || isSaving) return;
 
     const title = draft.title.trim();
     if (!title) {
@@ -414,6 +421,7 @@ export function TrackPanel({
   }
 
   async function handleDelete(track: DanceTrack): Promise<void> {
+    if (!canEditTracks) return;
     const linkedCount = linkedByTrack.get(track.id)?.length ?? 0;
     const detail = linkedCount > 0
       ? ` ${linkedCount} ${linkedCount === 1 ? "cue quedará desvinculado" : "cues quedarán desvinculados"} y conservarán su último tiempo calculado.`
@@ -429,6 +437,7 @@ export function TrackPanel({
   }
 
   async function handleMove(track: DanceTrack, direction: -1 | 1): Promise<void> {
+    if (!canEditTracks) return;
     const index = schedule.tracks.findIndex(({ track: item }) => item.id === track.id);
     const neighbor = schedule.tracks[index + direction]?.track;
     if (!neighbor) return;
@@ -445,6 +454,9 @@ export function TrackPanel({
   }
 
   const isShow = mode === "show";
+  const editsLocked = isShow || !canEditTracks;
+  const editReasonId = isShow ? EDIT_LOCK_ID : OWNER_LOCK_ID;
+  const editReason = isShow ? LAUNCH_REASON_NO_EDIT_IN_SHOW : OWNER_EDIT_REASON;
 
   return (
     <section aria-labelledby="track-panel-title" className="w-full space-y-3 text-slate-100">
@@ -462,18 +474,18 @@ export function TrackPanel({
         <button
           type="button"
           onClick={openNewDraft}
-          disabled={isShow}
-          aria-describedby={isShow ? EDIT_LOCK_ID : undefined}
+          disabled={editsLocked}
+          aria-describedby={editsLocked ? editReasonId : undefined}
           style={scaledSmallStyle}
-          className={cn(primaryButtonClass, isShow && disabledButtonClass)}
+          className={cn(primaryButtonClass, editsLocked && disabledButtonClass)}
         >
           Nuevo track
         </button>
       </header>
 
-      {isShow && (
-        <p id={EDIT_LOCK_ID} style={scaledSmallStyle} className="min-w-0 break-words rounded-lg border-l-2 border-amber-400 bg-slate-900/60 px-3 py-2 text-amber-200">
-          {LAUNCH_REASON_NO_EDIT_IN_SHOW}
+      {editsLocked && (
+        <p id={editReasonId} style={scaledSmallStyle} className="min-w-0 break-words rounded-lg border-l-2 border-amber-400 bg-slate-900/60 px-3 py-2 text-amber-200">
+          {editReason}
         </p>
       )}
 
@@ -742,49 +754,49 @@ export function TrackPanel({
                   <button
                     type="button"
                     onClick={() => openEditDraft(track)}
-                    disabled={isShow}
-                    aria-describedby={isShow ? EDIT_LOCK_ID : undefined}
+                    disabled={editsLocked}
+                    aria-describedby={editsLocked ? editReasonId : undefined}
                     style={scaledSmallStyle}
-                    className={cn(secondaryButtonClass, isShow && disabledButtonClass)}
+                    className={cn(secondaryButtonClass, editsLocked && disabledButtonClass)}
                   >
                     Editar
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleMove(track, -1)}
-                    disabled={isShow || index === 0}
-                    aria-describedby={isShow ? EDIT_LOCK_ID : !isShow && index === 0 ? FIRST_TRACK_REASON_ID : undefined}
+                    disabled={editsLocked || index === 0}
+                    aria-describedby={editsLocked ? editReasonId : index === 0 ? FIRST_TRACK_REASON_ID : undefined}
                     style={scaledSmallStyle}
-                    className={cn(secondaryButtonClass, (isShow || index === 0) && disabledButtonClass)}
+                    className={cn(secondaryButtonClass, (editsLocked || index === 0) && disabledButtonClass)}
                   >
                     Subir
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleMove(track, 1)}
-                    disabled={isShow || index === schedule.tracks.length - 1}
-                    aria-describedby={isShow ? EDIT_LOCK_ID : !isShow && index === schedule.tracks.length - 1 ? LAST_TRACK_REASON_ID : undefined}
+                    disabled={editsLocked || index === schedule.tracks.length - 1}
+                    aria-describedby={editsLocked ? editReasonId : index === schedule.tracks.length - 1 ? LAST_TRACK_REASON_ID : undefined}
                     style={scaledSmallStyle}
-                    className={cn(secondaryButtonClass, (isShow || index === schedule.tracks.length - 1) && disabledButtonClass)}
+                    className={cn(secondaryButtonClass, (editsLocked || index === schedule.tracks.length - 1) && disabledButtonClass)}
                   >
                     Bajar
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleDelete(track)}
-                    disabled={isShow}
-                    aria-describedby={isShow ? EDIT_LOCK_ID : undefined}
+                    disabled={editsLocked}
+                    aria-describedby={editsLocked ? editReasonId : undefined}
                     style={scaledSmallStyle}
-                    className={cn(dangerButtonClass, isShow && disabledButtonClass)}
+                    className={cn(dangerButtonClass, editsLocked && disabledButtonClass)}
                   >
                     Eliminar
                   </button>
-                  {!isShow && index === 0 && (
+                  {!editsLocked && index === 0 && (
                     <p id={FIRST_TRACK_REASON_ID} style={scaledTinyStyle} className="w-full min-w-0 break-words text-amber-300">
                       Es el primer track; no se puede subir.
                     </p>
                   )}
-                  {!isShow && index === schedule.tracks.length - 1 && (
+                  {!editsLocked && index === schedule.tracks.length - 1 && (
                     <p id={LAST_TRACK_REASON_ID} style={scaledTinyStyle} className="w-full min-w-0 break-words text-amber-300">
                       Es el último track; no se puede bajar.
                     </p>

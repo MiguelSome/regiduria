@@ -7,10 +7,13 @@ import {
   BellRing,
   CheckCircle2,
   Clock3,
+  CloudDownload,
   ListChecks,
   Pause,
   Play,
+  RefreshCw,
   Trash2,
+  WifiOff,
 } from "lucide-react";
 
 import { Card } from "@/components/ui/card";
@@ -29,7 +32,7 @@ import {
   getProductions,
   getScriptDocument,
   getScriptLabels,
-  saveCue,
+  saveCueNote,
   savePerformance,
 } from "@/lib/data-service";
 import {
@@ -44,6 +47,8 @@ import {
   isSessionOpenRecord,
   openDanceRecord,
 } from "@/lib/dance/performance";
+import { roleFromProductionAccess } from "@/lib/auth/permissions";
+import { orderCues } from "@/lib/cue-order";
 import { buildCueLaunchEvent } from "@/lib/dance/report";
 import { buildSchedule, resolveCueTiming } from "@/lib/dance/schedule";
 import { getNextCandidate, propagateManualStop } from "@/lib/dance/sequence";
@@ -59,10 +64,22 @@ import {
   clearPerformanceSessionFor,
   getResumeElapsed,
   loadPerformanceSession,
+  loadPerformanceSessionAsync,
   mergeOpenRunRecords,
   savePerformanceSession,
   type PerformanceSessionSnapshot,
 } from "@/lib/performance-session";
+import {
+  clearQueuedPerformance,
+  describePreparedPerformance,
+  flushOfflineOutbox,
+  listOfflineProductions,
+  loadOfflineScriptDocument,
+  loadPreparedPerformance,
+  pendingOutboxCount,
+  preparePerformanceOffline,
+  queuePerformanceSave,
+} from "@/lib/offline-sync";
 import type {
   Cue,
   CueComponentType,
@@ -146,41 +163,6 @@ function currentInstant(): number {
   return Date.now();
 }
 
-function getCueNumber(identifier: string): number {
-  const suffix = identifier.match(/(\d+(?:\.\d+)?)$/)?.[1];
-  return suffix ? Number(suffix) : Number.MAX_SAFE_INTEGER;
-}
-
-function orderCues(cues: Cue[], labels: ScriptLabel[], production?: Production): Cue[] {
-  const scriptPositionByCueId = new Map<string, number>();
-  labels.forEach((label, index) => {
-    if (label.category === "cue" && label.cueId) {
-      scriptPositionByCueId.set(label.cueId, index);
-    }
-  });
-
-  const scenePosition = new Map(
-    production?.scenes.map((scene, index) => [`${scene.act}\u0000${scene.number}`, index]) ?? [],
-  );
-  const getScenePosition = (cue: Cue) =>
-    scenePosition.get(`${cue.act}\u0000${cue.scene}`) ?? Number.MAX_SAFE_INTEGER;
-
-  return [...cues].sort((first, second) => {
-    const firstScriptPosition = scriptPositionByCueId.get(first.id);
-    const secondScriptPosition = scriptPositionByCueId.get(second.id);
-    if (firstScriptPosition !== undefined && secondScriptPosition !== undefined) {
-      return firstScriptPosition - secondScriptPosition;
-    }
-
-    const sceneDifference = getScenePosition(first) - getScenePosition(second);
-    if (sceneDifference !== 0) return sceneDifference;
-    if (firstScriptPosition !== undefined) return -1;
-    if (secondScriptPosition !== undefined) return 1;
-
-    return getCueNumber(first.identifier) - getCueNumber(second.identifier) ||
-      first.identifier.localeCompare(second.identifier);
-  });
-}
 
 function getCueScriptPage(cue: Cue | undefined, labels: ScriptLabel[]): number | undefined {
   if (!cue) return undefined;
@@ -229,6 +211,22 @@ function getPreparationAlertLabel(state: PreparationAlertState): string {
   }
 }
 
+function formatOfflineBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatPreparedAt(ms: number): string {
+  return new Date(ms).toLocaleString("es-ES", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function OperationMode() {
   const [productions, setProductions] = useState<Production[]>([]);
   const [selectedProductionId, setSelectedProductionId] = useState("");
@@ -253,6 +251,20 @@ export function OperationMode() {
   const [cueLoadError, setCueLoadError] = useState<string | null>(null);
   const [productionLoadError, setProductionLoadError] = useState<string | null>(null);
   const [runSaveError, setRunSaveError] = useState<string | null>(null);
+  // Fase 6: estado del paquete offline y de la cola de sincronización.
+  const [isOnline, setIsOnline] = useState(true);
+  const [preparedOffline, setPreparedOffline] = useState<{
+    productionId: string;
+    savedAtMs: number;
+    includesPdf: boolean;
+    bytes: number;
+  } | null>(null);
+  const [prepareIncludesPdf, setPrepareIncludesPdf] = useState(false);
+  const [isPreparingOffline, setIsPreparingOffline] = useState(false);
+  const [prepareOfflineError, setPrepareOfflineError] = useState<string | null>(null);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   // T10/A2: one polite region for milestones only. Clock ticks never write here.
   const [milestoneAnnouncement, setMilestoneAnnouncement] = useState("");
   const [scriptDocument, setScriptDocument] = useState<ScriptDocument | null>(null);
@@ -304,6 +316,12 @@ export function OperationMode() {
   const danceShowSample = useDanceRuntimeStore((state) => state.showSample);
   const runtimeNotReachedIds = useDanceRuntimeStore((state) => state.notReachedIds);
   const selectedProduction = productions.find((production) => production.id === selectedProductionId);
+  // La preparación es por obra: al cambiar de proyecto no se muestra la anterior.
+  const preparedForSelected = preparedOffline?.productionId === selectedProductionId
+    ? preparedOffline
+    : null;
+  const selectedRole = roleFromProductionAccess(selectedProduction?.access);
+  const canEditStructure = selectedRole?.kind === "owner";
   // Danza comparte el carril de control de /modo-funcion; el proyecto estándar no ve nada de esta capa.
   const danceProduction = selectedProduction?.mode === "dance" ? selectedProduction : null;
   const danceProductionId = danceProduction?.id ?? null;
@@ -328,6 +346,7 @@ export function OperationMode() {
   const pendingDanceLaunchRef = useRef<{ event: CueLaunchEvent; elapsedMs: number } | null>(null);
   const launchButtonRef = useRef<HTMLButtonElement | null>(null);
   const preparationAlertDeadline = useRef<number | null>(null);
+  const syncingRef = useRef(false);
 
   /** Stable so child panels can announce milestones without re-subscribing. */
   const announceMilestone = useCallback((message: string): void => {
@@ -361,7 +380,27 @@ export function OperationMode() {
         setProductionLoadError(null);
       } catch (loadError) {
         console.error(loadError);
-        if (active) setProductionLoadError("No se pudieron cargar las producciones.");
+        if (!active) return;
+        // Sin red, la lista de producciones sale del paquete preparado.
+        const offlineProductions = await listOfflineProductions();
+        if (!active) return;
+        if (offlineProductions.length > 0) {
+          setProductions(offlineProductions);
+          const currentProjectId = useUiStore.getState().selectedProjectId;
+          const selected =
+            offlineProductions.find((production) => production.id === currentProjectId) ??
+            offlineProductions[0];
+          const nextId = selected?.id ?? "";
+          setSelectedProductionId(nextId);
+          if (nextId !== currentProjectId) setActiveProjectId(nextId);
+          setProductionLoadError(null);
+        } else {
+          setProductionLoadError(
+            navigator.onLine
+              ? "No se pudieron cargar las producciones."
+              : "Sin conexión y sin preparación previa. Prepara la función con red antes de operar sin conexión.",
+          );
+        }
       }
     };
 
@@ -387,12 +426,28 @@ export function OperationMode() {
           setCues(orderCues(productionCues, labels, selectedProduction));
           setScriptDocument(document ?? null);
           setScriptLabels(labels);
+          setCueLoadError(null);
           setScriptDocumentLoading(false);
         }
       } catch (loadError) {
         console.error(loadError);
-        if (active) {
-          setCueLoadError("No se pudieron cargar los cues de esta producción.");
+        if (!active) return;
+        // La edición sigue siendo online, pero la ejecución de la función
+        // puede continuar con la copia descargada.
+        const bundle = await loadPreparedPerformance(selectedProduction.id);
+        if (!active) return;
+        if (bundle) {
+          setCues(orderCues(bundle.cues, bundle.labels, bundle.production));
+          setScriptLabels(bundle.labels);
+          setScriptDocument(await loadOfflineScriptDocument(selectedProduction.id));
+          setCueLoadError(null);
+          setScriptDocumentLoading(false);
+        } else {
+          setCueLoadError(
+            navigator.onLine
+              ? "No se pudieron cargar los cues de esta producción."
+              : "Sin conexión y sin preparación previa para esta obra.",
+          );
           setScriptDocumentLoading(false);
         }
       }
@@ -416,7 +471,11 @@ export function OperationMode() {
         useDanceRuntimeStore.getState().hydrate(danceProductionId, tracks, currentInstant());
       } catch (loadError) {
         console.error(loadError);
-        if (active) setDanceTracks([]);
+        const bundle = await loadPreparedPerformance(danceProductionId);
+        if (!active) return;
+        const tracks = bundle?.danceTracks ?? [];
+        setDanceTracks(tracks);
+        useDanceRuntimeStore.getState().hydrate(danceProductionId, tracks, currentInstant());
       }
     };
 
@@ -620,7 +679,9 @@ export function OperationMode() {
     let active = true;
     const timer = window.setTimeout(() => {
       if (!active) return;
-      setLocalSession(loadPerformanceSession(selectedProductionId));
+      void loadPerformanceSessionAsync(selectedProductionId).then((snapshot) => {
+        if (active) setLocalSession(snapshot);
+      });
       void reloadPreviousOpenRecords(() => active);
     }, 0);
     return () => {
@@ -628,6 +689,118 @@ export function OperationMode() {
       window.clearTimeout(timer);
     };
   }, [reloadPreviousOpenRecords, selectedProductionId]);
+
+  /**
+   * Fase 6: envía las funciones guardadas sin red. Es idempotente por
+   * `performanceId`, así que puede invocarse al reconectar, al volver a la
+   * pestaña o desde el botón manual sin miedo a duplicar registros.
+   */
+  const flushPendingSaves = useCallback(async (): Promise<void> => {
+    if (syncingRef.current) return;
+    const queued = await pendingOutboxCount();
+    setPendingSyncCount(queued);
+    if (queued === 0 || !navigator.onLine) return;
+
+    syncingRef.current = true;
+    setIsSyncing(true);
+    try {
+      const result = await flushOfflineOutbox();
+      setPendingSyncCount(result.pending);
+      if (result.synced > 0) {
+        announceMilestone("Función sincronizada con el servidor.");
+        setSyncNotice(
+          result.conflicts > 0
+            ? `${result.synced} ${result.synced === 1 ? "registro sincronizado" : "registros sincronizados"}. ${result.conflicts} ${result.conflicts === 1 ? "queda pendiente" : "quedan pendientes"} por un conflicto.`
+            : "Todo sincronizado con el servidor.",
+        );
+        await reloadPreviousOpenRecords();
+      } else if (result.conflicts > 0) {
+        setSyncNotice(
+          "El servidor ya tiene una versión cerrada de esa función. Revisa el registro antes de descartar la copia local.",
+        );
+      } else if (result.pending > 0) {
+        setSyncNotice("No se pudo sincronizar todavía. Se reintentará al reconectar.");
+      }
+    } catch (syncError) {
+      console.error(syncError);
+      setSyncNotice("No se pudo sincronizar todavía. Se reintentará al reconectar.");
+    } finally {
+      syncingRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [announceMilestone, reloadPreviousOpenRecords]);
+
+  useEffect(() => {
+    const updateStatus = () => {
+      const online = navigator.onLine;
+      setIsOnline(online);
+      if (!online) {
+        setSyncNotice(null);
+      } else {
+        void flushPendingSaves();
+      }
+    };
+    updateStatus();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") void flushPendingSaves();
+    };
+    window.addEventListener("online", updateStatus);
+    window.addEventListener("offline", updateStatus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("online", updateStatus);
+      window.removeEventListener("offline", updateStatus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [flushPendingSaves]);
+
+  useEffect(() => {
+    let active = true;
+    void pendingOutboxCount().then((count) => {
+      if (active) setPendingSyncCount(count);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Refresca el resumen de lo descargado al cambiar de producción.
+  useEffect(() => {
+    let active = true;
+    if (!selectedProductionId) return;
+    void describePreparedPerformance(selectedProductionId).then((summary) => {
+      if (!active) return;
+      setPreparedOffline(
+        summary ? { productionId: selectedProductionId, ...summary } : null,
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedProductionId]);
+
+  const handlePrepareOffline = async (): Promise<void> => {
+    if (!selectedProductionId) return;
+    setIsPreparingOffline(true);
+    setPrepareOfflineError(null);
+    try {
+      const summary = await preparePerformanceOffline(
+        selectedProductionId,
+        prepareIncludesPdf,
+      );
+      setPreparedOffline({ productionId: selectedProductionId, ...summary });
+      announceMilestone("Función preparada para operar sin conexión.");
+    } catch (prepareError) {
+      console.error(prepareError);
+      setPrepareOfflineError(
+        prepareError instanceof Error
+          ? prepareError.message
+          : "No se pudo preparar la función sin conexión.",
+      );
+    } finally {
+      setIsPreparingOffline(false);
+    }
+  };
 
   /**
    * Mirrors the live session into localStorage whenever its shape changes and
@@ -714,10 +887,24 @@ export function OperationMode() {
     const saveResult = performanceSaveQueue.current.then(async () => {
       try {
         await savePerformance(performance);
+        await clearQueuedPerformance(performance.id);
+        setPendingSyncCount(await pendingOutboxCount());
         setRunSaveError(null);
         return true;
       } catch (saveError) {
         console.error(saveError);
+        // Un fallo de red no debe revertir un lanzamiento: la copia local se
+        // sincroniza al reconectar. Un rechazo real del servidor sí se avisa.
+        const isNetworkFailure = typeof navigator !== "undefined"
+          && (!navigator.onLine || saveError instanceof TypeError);
+        if (isNetworkFailure) {
+          await queuePerformanceSave(performance, saveError);
+          setPendingSyncCount(await pendingOutboxCount());
+          setRunSaveError(
+            "Sin conexión: la función se guarda en este dispositivo y se sincronizará al reconectar.",
+          );
+          return true;
+        }
         setRunSaveError("No se pudo guardar el registro de la función.");
         return false;
       }
@@ -760,6 +947,17 @@ export function OperationMode() {
     const merged = matchingSnapshot
       ? mergeOpenRunRecords(record, matchingSnapshot.record)
       : record;
+
+    // Another tab or device may have closed the same record while this one was
+    // offline. Closing wins: never reopen a run that already ended.
+    if (merged.runReport?.endedAt) {
+      clearPerformanceSessionFor(record.productionId, record.id);
+      setLocalSession(loadPerformanceSession(record.productionId));
+      setRecoveringRecordId(null);
+      announceMilestone("La función ya estaba finalizada");
+      await reloadPreviousOpenRecords();
+      return;
+    }
 
     const previous = performanceRecordRef.current;
     const saved = await persistPerformance(merged);
@@ -878,11 +1076,24 @@ export function OperationMode() {
     });
     try {
       await savePerformance(closed);
+      await clearQueuedPerformance(closed.id);
+      setPendingSyncCount(await pendingOutboxCount());
     } catch (closeError) {
       console.error(closeError);
-      setRecoveryError("No se pudo finalizar la función. Inténtalo de nuevo.");
-      setRecoveringRecordId(null);
-      return;
+      const isNetworkFailure = typeof navigator !== "undefined"
+        && (!navigator.onLine || closeError instanceof TypeError);
+      if (isNetworkFailure) {
+        await queuePerformanceSave(closed, closeError);
+        setPendingSyncCount(await pendingOutboxCount());
+        setRecoveryError(
+          "Sin conexión: el cierre queda guardado en este dispositivo y se sincronizará al reconectar.",
+        );
+        announceMilestone("Cierre guardado sin conexión");
+      } else {
+        setRecoveryError("No se pudo finalizar la función. Inténtalo de nuevo.");
+        setRecoveringRecordId(null);
+        return;
+      }
     }
 
     clearPerformanceSessionFor(record.productionId, record.id);
@@ -1754,7 +1965,7 @@ export function OperationMode() {
 
   /** Notes are the only editable cue field during a show; timing is untouched. */
   const handleSaveCueNote = async (cue: Cue, observations: string): Promise<void> => {
-    await saveCue({ ...cue, observations });
+    await saveCueNote(cue.id, observations);
     setCues((current) => current?.map((item) => (
       item.id === cue.id ? { ...item, observations } : item
     )) ?? current);
@@ -2252,6 +2463,115 @@ export function OperationMode() {
           </div>
         )}
       </div>
+
+      {!isOnline && (
+        <div
+          role="status"
+          className="mb-4 flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
+        >
+          <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold text-amber-100">Sin conexión</p>
+            <p className="mt-0.5 text-amber-100/80">
+              Los lanzamientos, el cronómetro, los descansos y las incidencias se guardan en este
+              dispositivo.{" "}
+              {preparedForSelected
+                ? "Se enviarán al servidor al reconectar."
+                : "Esta obra no se había preparado para operar sin conexión."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isOnline && (pendingSyncCount > 0 || syncNotice) && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-3 text-sm"
+        >
+          <div className="flex items-start gap-3">
+            <RefreshCw
+              className={`mt-0.5 h-5 w-5 shrink-0 text-cyan-300 ${isSyncing ? "animate-spin" : ""}`}
+            />
+            <div className="min-w-0">
+              <p className="font-semibold text-cyan-100">
+                {pendingSyncCount > 0
+                  ? `${pendingSyncCount} ${pendingSyncCount === 1 ? "función pendiente" : "funciones pendientes"} de sincronizar`
+                  : "Sincronización"}
+              </p>
+              <p className="mt-0.5 text-cyan-100/80">
+                {syncNotice ?? "Se enviarán automáticamente al reconectar."}
+              </p>
+            </div>
+          </div>
+          {pendingSyncCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void flushPendingSaves()}
+              disabled={isSyncing}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-cyan-500/10 px-4 py-2 font-semibold text-cyan-100 hover:bg-cyan-500/20 disabled:cursor-wait disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+            >
+              <RefreshCw className={`h-4 w-4 ${isSyncing ? "animate-spin" : ""}`} />
+              {isSyncing ? "Sincronizando…" : "Sincronizar ahora"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!isLibretoOpen && selectedProductionId && (
+        <section
+          aria-labelledby="offline-title"
+          className="mb-5 rounded-2xl border border-slate-700 bg-slate-950/60 p-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <CloudDownload className="mt-0.5 h-5 w-5 shrink-0 text-slate-300" />
+              <div className="min-w-0">
+                <h2 id="offline-title" className="text-sm font-semibold text-white">
+                  Modo función sin conexión
+                </h2>
+                <p className="mt-1 text-sm leading-6 text-slate-400">
+                  {preparedForSelected
+                    ? `Preparada el ${formatPreparedAt(preparedForSelected.savedAtMs)} · ${formatOfflineBytes(preparedForSelected.bytes)}${preparedForSelected.includesPdf ? " · incluye libreto" : " · sin PDF"}`
+                    : "Descarga esta obra para lanzar cues, usar el cronómetro y cerrar la función sin red."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-700 px-3 py-2 text-sm text-slate-300">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-cyan-400"
+                  checked={prepareIncludesPdf}
+                  onChange={(event) => setPrepareIncludesPdf(event.target.checked)}
+                  disabled={isPreparingOffline}
+                />
+                Incluir PDF
+              </label>
+              <button
+                type="button"
+                onClick={() => void handlePrepareOffline()}
+                disabled={isPreparingOffline || !isOnline}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+              >
+                <CloudDownload className={`h-4 w-4 ${isPreparingOffline ? "animate-pulse" : ""}`} />
+                {isPreparingOffline
+                  ? "Preparando…"
+                  : preparedForSelected
+                    ? "Actualizar descarga"
+                    : "Preparar sin conexión"}
+              </button>
+            </div>
+          </div>
+          {!isOnline && (
+            <p className="mt-3 text-xs text-amber-300">
+              Necesitas conexión para descargar o actualizar la preparación.
+            </p>
+          )}
+          {prepareOfflineError && (
+            <p role="alert" className="mt-3 text-sm text-rose-300">{prepareOfflineError}</p>
+          )}
+        </section>
+      )}
 
       {hasRecoverableRecords && (
         <section
@@ -2918,6 +3238,7 @@ export function OperationMode() {
                 tracks={danceTracks}
                 cues={cues ?? []}
                 mode={executionMode ?? "show"}
+                canEditTracks={canEditStructure}
                 notReachedIds={danceNotReachedIds}
                 onTracksChanged={() => void reloadDanceTracks()}
                 onTrackClosed={handleTrackClosed}

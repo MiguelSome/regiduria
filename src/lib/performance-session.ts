@@ -15,6 +15,11 @@ import type {
   TrackRun,
 } from "@/lib/types";
 import type { TrackRuntime } from "@/store/dance-runtime-store";
+import {
+  deleteSessionSnapshot,
+  getSessionSnapshot,
+  putSessionSnapshot,
+} from "@/lib/offline-db";
 
 export type SessionTimerState = "idle" | "running" | "paused" | "finished";
 export type SessionExecutionMode = "rehearsal" | "show" | null;
@@ -83,8 +88,25 @@ export function savePerformanceSession(snapshot: PerformanceSessionSnapshot): vo
   try {
     window.localStorage.setItem(storageKey(snapshot.productionId), JSON.stringify(snapshot));
   } catch {
-    // Private mode or quota exhausted: the database save is still authoritative.
+    // Private mode or quota exhausted: IndexedDB may still accept the write.
   }
+  void putSessionSnapshot(snapshot);
+}
+
+/**
+ * IndexedDB version of the mirror. It survives larger snapshots and is the
+ * fallback when localStorage is unavailable; callers that can await should
+ * prefer this over the synchronous read.
+ */
+export async function loadPerformanceSessionAsync(
+  productionId: string,
+): Promise<PerformanceSessionSnapshot | null> {
+  const local = loadPerformanceSession(productionId);
+  const stored = await getSessionSnapshot(productionId);
+  if (!stored) return local;
+  if (!isOpenRecord(stored.record) || stored.productionId !== productionId) return local;
+  if (!local) return stored;
+  return stored.savedAtMs >= local.savedAtMs ? stored : local;
 }
 
 export function clearPerformanceSession(productionId: string): void {
@@ -94,6 +116,7 @@ export function clearPerformanceSession(productionId: string): void {
   } catch {
     // Nothing else to do if the browser refuses to touch localStorage.
   }
+  void deleteSessionSnapshot(productionId);
 }
 
 /** Clears the mirror only when it belongs to the given record. */
@@ -170,7 +193,9 @@ export function mergeOpenRunRecords(
     ...right,
     // The opening instant is the run's identity: never replace it.
     startedAt: left.startedAt || right.startedAt,
-    endedAt: undefined,
+    // If any copy closed the run, the merged record stays closed: an offline
+    // close must not be reopened by syncing against an older open server copy.
+    endedAt: right.endedAt ?? left.endedAt,
     durationMs: Math.max(left.durationMs ?? 0, right.durationMs ?? 0),
     launchedCueCount: Math.max(left.launchedCueCount ?? 0, right.launchedCueCount ?? 0),
     breaks: (left.breaks?.length ?? 0) >= (right.breaks?.length ?? 0)

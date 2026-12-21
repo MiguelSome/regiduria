@@ -9,6 +9,7 @@ import type {
   ProjectTeam,
   TechnicalDepartmentTeam,
 } from "@/lib/types";
+import { useDialogFocus } from "@/lib/use-dialog-focus";
 
 type TeamTab = "artistic" | "technical";
 
@@ -55,6 +56,7 @@ interface ProjectTeamDialogProps {
 export function ProjectTeamDialog({ team, onChange, onClose }: ProjectTeamDialogProps) {
   const [activeTab, setActiveTab] = useState<TeamTab>("artistic");
   const [memberDraft, setMemberDraft] = useState({ name: "", role: "", character: "" });
+  const panelRef = useDialogFocus<HTMLElement>();
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -116,6 +118,8 @@ export function ProjectTeamDialog({ team, onChange, onClose }: ProjectTeamDialog
       }}
     >
       <section
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-team-title"

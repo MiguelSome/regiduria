@@ -440,3 +440,32 @@ export type CueInput = z.infer<typeof cueSchema>;
 export type ScriptLabelInput = z.infer<typeof scriptLabelSchema>;
 export type IncidentInput = z.infer<typeof incidentSchema>;
 export type PerformanceInput = z.infer<typeof performanceSchema>;
+
+export const inviteProductionMemberSchema = z.object({
+  productionId: z.string().min(1),
+  email: z.string().trim().toLowerCase().pipe(z.email("Introduce un email válido.")),
+  department: departmentNameSchema,
+  canEdit: z.boolean().optional().default(true),
+});
+
+export const updateProductionMemberSchema = z.object({
+  productionId: z.string().min(1),
+  memberId: z.string().min(1),
+  department: departmentNameSchema.optional(),
+  canEdit: z.boolean().optional(),
+});
+
+export const removeProductionMemberSchema = z.object({
+  productionId: z.string().min(1),
+  memberId: z.string().min(1),
+});
+
+export const invitationIdSchema = z.object({
+  productionId: z.string().min(1),
+  invitationId: z.string().min(1),
+});
+
+export const cueNoteSchema = z.object({
+  id: z.string().min(1),
+  observations: z.string(),
+});

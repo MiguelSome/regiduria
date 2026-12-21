@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { logoutAction } from "@/lib/auth/actions";
 import { DEFAULT_DANCE_PREFERENCES } from "@/lib/dance/preferences";
 import { getDancePreferences, getProductions, subscribeDataChanges } from "@/lib/data-service";
+import { loadPreparedPerformance } from "@/lib/offline-sync";
 import { navigationGroups } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import type { Production } from "@/lib/types";
@@ -87,8 +88,13 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
           setDancePreferences(stored);
         }
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         console.error(error);
+        // Sin red, las preferencias salen del paquete preparado del modo función.
+        const productionId = useUiStore.getState().selectedProjectId;
+        if (!productionId || useUiStore.getState().dancePreferences !== null) return;
+        const bundle = await loadPreparedPerformance(productionId);
+        if (bundle?.dancePreferences) setDancePreferences(bundle.dancePreferences);
       })
       .finally(() => {
         preferencesRequestRef.current = null;
@@ -192,7 +198,12 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
                     <option value="">No hay proyectos</option>
                   ) : (
                     productions.map((production) => (
-                      <option key={production.id} value={production.id}>{production.title}</option>
+                      <option key={production.id} value={production.id}>
+                        {production.title}
+                        {production.access?.role === "department"
+                          ? ` · ${production.access.department}`
+                          : ""}
+                      </option>
                     ))
                   )}
                 </select>

@@ -7,19 +7,31 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:install": "playwright install chromium",
     "db:seed": "tsx prisma/seed.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "user:list": "tsx scripts/manage-users.ts list",
     "user:create": "tsx scripts/manage-users.ts create",
     "user:password": "tsx scripts/manage-users.ts password",
-    "user:delete": "tsx scripts/manage-users.ts delete"
+    "user:delete": "tsx scripts/manage-users.ts delete",
+    "pdf:backfill": "tsx scripts/migrate-pdfs-to-blob.ts",
+    "db:local:up": "docker compose up -d db",
+    "db:local:down": "docker compose down",
+    "db:local:generate": "node scripts/db-local.mjs generate",
+    "db:local:migrate": "node scripts/db-local.mjs migrate",
+    "db:local:seed": "node scripts/db-local.mjs seed",
+    "db:local:setup": "node scripts/db-local.mjs setup"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@vercel/blob": "^2.9.0",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
+    "idb": "^8.0.4",
     "jose": "^6.2.19",
     "lucide-react": "^1.72.0",
     "mammoth": "^1.13.0",
@@ -28,11 +40,14 @@
     "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "serwist": "^9.6.0",
     "tailwind-merge": "^3.7.0",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@serwist/turbopack": "^9.6.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
@@ -40,11 +55,13 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "dotenv": "^18.0.10",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "prisma": "^7.10.1",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.7"
   }
 }
