@@ -315,16 +315,14 @@ export function InicioPanels({ productions, cues, performances }: InicioPanelsPr
                       </p>
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
                         <p className="text-xs text-slate-500">
-                          Tablillas y reportes de esta función estarán disponibles aquí.
+                          Informes y desviaciones de esta función en Reportes.
                         </p>
-                        <button
-                          type="button"
-                          disabled
-                          title="El archivo de documentos de función se activará en una próxima fase"
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-500"
+                        <Link
+                          href="/reportes"
+                          className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
                         >
-                          Abrir documentos
-                        </button>
+                          Ver reportes
+                        </Link>
                       </div>
                     </li>
                   ))}

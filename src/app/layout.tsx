@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SerwistProvider } from "@serwist/turbopack/react";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -18,7 +19,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               'try{var s=localStorage.getItem("regiduria:theme");var t=(s==="light"||s==="dark")?s:(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");if(t==="light"){document.documentElement.setAttribute("data-theme","light")}}catch(e){}',
           }}
         />
-        {children}
+        <SerwistProvider
+          swUrl="/serwist/sw.js"
+          disable={process.env.NODE_ENV === "development"}
+          reloadOnOnline={false}
+        >
+          {children}
+        </SerwistProvider>
       </body>
     </html>
   );

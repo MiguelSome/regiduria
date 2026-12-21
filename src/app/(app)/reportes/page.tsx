@@ -95,28 +95,47 @@ export default function ReportesPage() {
         <Card className="border-slate-800 bg-slate-900/80">
           <div className="flex items-center gap-2 text-cyan-300">
             <FileText className="h-4 w-4" />
-            <span className="text-xs uppercase tracking-[0.15em]">PDF</span>
+            <span className="text-xs uppercase tracking-[0.15em]">Funciones</span>
           </div>
-          <p className="mt-4 text-xl font-semibold text-white">Libreto y notas</p>
-          <p className="mt-2 text-sm text-slate-300">Documentación centralizada por producción y función.</p>
+          <p className="mt-4 text-xl font-semibold text-white">{sortedPerformances.length}</p>
+          <p className="mt-2 text-sm text-slate-300">
+            {sortedPerformances.length === 1 ? "Función registrada" : "Funciones registradas"} en total.
+          </p>
         </Card>
 
         <Card className="border-slate-800 bg-slate-900/80">
           <div className="flex items-center gap-2 text-cyan-300">
-            <Printer className="h-4 w-4" />
-            <span className="text-xs uppercase tracking-[0.15em]">Tablillas</span>
+            <RotateCcw className="h-4 w-4" />
+            <span className="text-xs uppercase tracking-[0.15em]">En curso</span>
           </div>
-          <p className="mt-4 text-xl font-semibold text-white">Información técnica</p>
-          <p className="mt-2 text-sm text-slate-300">Listas de cues, departamentos y seguimientos por reparto.</p>
+          <p className="mt-4 text-xl font-semibold text-white">
+            {sortedPerformances.filter((performance) => performance.runReport && !performance.runReport.endedAt).length}
+          </p>
+          <p className="mt-2 text-sm text-slate-300">
+            {sortedPerformances.some((performance) => performance.runReport && !performance.runReport.endedAt) ? (
+              <Link href="/modo-funcion" className="text-cyan-300 underline underline-offset-2">
+                Continuar en modo función
+              </Link>
+            ) : (
+              "Ninguna función abierta ahora mismo."
+            )}
+          </p>
         </Card>
 
         <Card className="border-slate-800 bg-slate-900/80">
           <div className="flex items-center gap-2 text-cyan-300">
             <FileDown className="h-4 w-4" />
-            <span className="text-xs uppercase tracking-[0.15em]">Exportación</span>
+            <span className="text-xs uppercase tracking-[0.15em]">Producciones</span>
           </div>
-          <p className="mt-4 text-xl font-semibold text-white">Sincronización segura</p>
-          <p className="mt-2 text-sm text-slate-300">Los cambios locales se marcan antes de exportar o guardar.</p>
+          <p className="mt-4 text-xl font-semibold text-white">
+            {new Set(sortedPerformances.map((performance) => performance.productionId)).size}
+          </p>
+          <p className="mt-2 text-sm text-slate-300">
+            <Link href="/proyectos" className="text-cyan-300 underline underline-offset-2">
+              Gestionar proyectos
+            </Link>{" "}
+            y sus libretos.
+          </p>
         </Card>
       </div>
 

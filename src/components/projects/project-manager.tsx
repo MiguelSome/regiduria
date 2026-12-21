@@ -7,14 +7,18 @@ import {
   FolderOpen,
   Plus,
   Save,
+  ShieldCheck,
   Trash2,
   Upload,
   Users,
 } from "lucide-react";
 
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { createEmptyProjectTeam, ProjectTeamDialog } from "@/components/projects/project-team-dialog";
+import { ProjectAccessDialog } from "@/components/projects/project-access-dialog";
 import {
   createProductionWithoutPdf,
   createProductionWithPdf,
@@ -93,19 +97,30 @@ export function ProjectManager() {
   const [form, setForm] = useState<Production>(createBlankProduction);
   const [isCreating, setIsCreating] = useState(false);
   const [isTeamOpen, setIsTeamOpen] = useState(false);
+  const [isAccessOpen, setIsAccessOpen] = useState(false);
   const [pdfDocument, setPdfDocument] = useState<ScriptDocument | null>(null);
   const [newPdfFile, setNewPdfFile] = useState<File | null>(null);
   const [newProjectMode, setNewProjectMode] = useState<"standard" | "dance">("standard");
   const [initialTemplateId, setInitialTemplateId] = useState("");
   const [scheduleTemplates, setScheduleTemplates] = useState<ScheduleTemplate[]>([]);
   const [isSavingPdf, setIsSavingPdf] = useState(false);
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: "replace"; file: File }
+    | { kind: "deleteAll"; count: number }
+    | null
+  >(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selectedProjectId = useUiStore((state) => state.selectedProjectId);
   const setSelectedProjectId = useUiStore((state) => state.setSelectedProjectId);
   const createPdfInputRef = useRef<HTMLInputElement | null>(null);
   const replacePdfInputRef = useRef<HTMLInputElement | null>(null);
   const saveRevision = useRef(0);
+  const baseUpdatedAt = useRef<string | null>(null);
+  const isReadOnly = !isCreating && form.id !== "" && form.access?.canEditProduction !== true;
+  const canManageAccess = !isCreating && form.id !== "" && form.access?.canManage === true;
 
   const loadProjects = useCallback(async () => {
     try {
@@ -114,10 +129,12 @@ export function ProjectManager() {
       const activeProject = data.find((project) => project.id === selectedProjectId) ?? data[0];
       if (activeProject) {
         if (activeProject.id !== selectedProjectId) setSelectedProjectId(activeProject.id);
+        baseUpdatedAt.current = activeProject.lastUpdated;
         setForm(cloneProduction(activeProject));
         setIsCreating(false);
       } else {
         setSelectedProjectId("");
+        baseUpdatedAt.current = null;
         setForm(createBlankProduction());
       }
     } catch (loadError) {
@@ -134,25 +151,33 @@ export function ProjectManager() {
   }, [loadProjects]);
 
   useEffect(() => {
-    if (isCreating || !form.id || selectedProjectId !== form.id) return;
+    if (isCreating || !form.id || selectedProjectId !== form.id || form.access?.canEditProduction !== true) return;
 
     const revision = ++saveRevision.current;
     const timeout = window.setTimeout(() => {
+      const nextLastUpdated = new Date().toISOString();
       setSaveState("saving");
-      void saveProduction({ ...form, lastUpdated: new Date().toISOString() })
+      void saveProduction({ ...form, lastUpdated: nextLastUpdated }, baseUpdatedAt.current ?? undefined)
         .then(() => {
           if (revision !== saveRevision.current) return;
+          baseUpdatedAt.current = nextLastUpdated;
           setProjects((current) => current.map((project) =>
-            project.id === form.id ? { ...form, lastUpdated: new Date().toISOString() } : project,
+            project.id === form.id ? { ...form, lastUpdated: nextLastUpdated } : project,
           ));
           setSaveState("saved");
+          setLastSavedAt(new Date());
           setError(null);
         })
         .catch((saveError: unknown) => {
           console.error(saveError);
           if (revision !== saveRevision.current) return;
           setSaveState("error");
-          setError("No se pudieron guardar los cambios del proyecto.");
+          const message = saveError instanceof Error ? saveError.message : "";
+          setError(
+            message.startsWith("Esta obra se ha modificado")
+              ? message
+              : "No se pudieron guardar los cambios del proyecto.",
+          );
         });
     }, 450);
 
@@ -205,7 +230,7 @@ export function ProjectManager() {
   };
 
   const selectProject = async (project: Production, saveCurrent = true) => {
-    if (saveCurrent && form.id && form.id === selectedProjectId && !isCreating) {
+    if (saveCurrent && form.id && form.id === selectedProjectId && !isCreating && form.access?.canEditProduction === true) {
       try {
         await saveProduction({ ...form, lastUpdated: new Date().toISOString() });
       } catch (saveError) {
@@ -306,7 +331,16 @@ export function ProjectManager() {
       const nextProjects = await getProductions();
       const scriptDocument = newPdfFile ? await getScriptDocument(project.id) ?? null : null;
       setProjects(nextProjects);
-      setForm(cloneProduction(createdProject));
+      setForm(cloneProduction({
+        ...createdProject,
+        access: {
+          role: "owner",
+          canEditProduction: true,
+          canEditCues: true,
+          canManage: true,
+          canLaunch: true,
+        },
+      }));
       setSelectedProjectId(project.id);
       setIsCreating(false);
       setNewPdfFile(null);
@@ -339,30 +373,34 @@ export function ProjectManager() {
     }
   };
 
-  const handleReplacePdf = async (file: File | undefined) => {
-    if (!file || !form.id) return;
-    if (!isPdf(file)) {
-      setError("El archivo seleccionado no es un PDF válido.");
-      return;
-    }
-    if (pdfDocument && !window.confirm(
-      "Reemplazar el PDF eliminará las etiquetas del libreto y los cues asociados a ese documento. ¿Quieres continuar?",
-    )) {
-      return;
-    }
-
+  const savePdfReplacement = async (file: File) => {
+    if (!form.id) return;
     setIsSavingPdf(true);
     setError(null);
     try {
       const document = await saveScriptDocument(form.id, file.name, file);
       setPdfDocument(document);
       setSaveState("saved");
+      setPendingAction(null);
     } catch (saveError) {
       console.error(saveError);
       setError("No se pudo guardar el PDF en este proyecto.");
     } finally {
       setIsSavingPdf(false);
     }
+  };
+
+  const handleReplacePdf = async (file: File | undefined) => {
+    if (!file || !form.id) return;
+    if (!isPdf(file)) {
+      setError("El archivo seleccionado no es un PDF válido.");
+      return;
+    }
+    if (pdfDocument) {
+      setPendingAction({ kind: "replace", file });
+      return;
+    }
+    await savePdfReplacement(file);
   };
 
   const handleDeleteProject = async (project: Production) => {
@@ -390,13 +428,13 @@ export function ProjectManager() {
     }
   };
 
-  const handleDeleteAllProjects = async () => {
-    if (!window.confirm(
-      `Se eliminarán los ${projects.length} proyectos guardados y todos sus PDF, cues, etiquetas y datos de función. Esta acción no se puede deshacer. ¿Quieres continuar?`,
-    )) {
-      return;
-    }
+  const handleDeleteAllProjects = () => {
+    const ownedCount = projects.filter((project) => project.access?.role === "owner").length;
+    setPendingAction({ kind: "deleteAll", count: ownedCount });
+  };
 
+  const executeDeleteAllProjects = async () => {
+    setIsDeletingAll(true);
     try {
       await deleteAllProductions();
       setProjects([]);
@@ -406,9 +444,12 @@ export function ProjectManager() {
       setIsCreating(false);
       setSaveState("idle");
       setError(null);
+      setPendingAction(null);
     } catch (deleteError) {
       console.error(deleteError);
       setError("No se pudieron eliminar todos los proyectos.");
+    } finally {
+      setIsDeletingAll(false);
     }
   };
 
@@ -428,9 +469,18 @@ export function ProjectManager() {
   return (
     <div className="space-y-4">
       {error && (
-        <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-          {error}
-        </p>
+        <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <p>{error}</p>
+          {error.startsWith("Esta obra se ha modificado") && (
+            <button
+              type="button"
+              onClick={() => void loadProjects()}
+              className="mt-2 rounded-lg border border-rose-400/40 px-3 py-1.5 text-xs font-medium text-rose-100 hover:bg-rose-500/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-300"
+            >
+              Recargar proyecto
+            </button>
+          )}
+        </div>
       )}
 
       <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
@@ -485,6 +535,11 @@ export function ProjectManager() {
                               <span className="mt-1 block truncate text-sm text-slate-400">
                                 {[project.subtitle, project.venue].filter(Boolean).join(" · ") || "Sin temporada ni sala"}
                               </span>
+                              {project.access?.role === "department" && (
+                                <span className="mt-1.5 inline-flex w-fit rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] uppercase tracking-wide text-amber-200">
+                                  Compartido · {project.access.department}
+                                </span>
+                              )}
                             </span>
                             {isSelected && <Check className="h-4 w-4 shrink-0 text-cyan-300" />}
                           </span>
@@ -494,14 +549,16 @@ export function ProjectManager() {
                             <FileText className="h-3.5 w-3.5" />
                             {project.id === form.id && pdfDocument ? "PDF cargado" : "Obra"}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteProject(project)}
-                            aria-label={`Eliminar ${project.title}`}
-                            className="rounded-md p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-300"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {project.access?.role === "owner" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteProject(project)}
+                              aria-label={`Eliminar ${project.title}`}
+                              className="rounded-md p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-300"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </li>
@@ -514,14 +571,17 @@ export function ProjectManager() {
                   <Plus className="mr-2 h-4 w-4" />
                   Crear proyecto
                 </Button>
-                <Button
-                  type="button"
-                  onClick={() => void handleDeleteAllProjects()}
-                  className="border-rose-500/30 bg-rose-500/5 text-rose-200 hover:border-rose-400 hover:bg-rose-500/10"
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Eliminar todos
-                </Button>
+                {projects.some((project) => project.access?.role === "owner") && (
+                  <Button
+                    type="button"
+                    onClick={() => void handleDeleteAllProjects()}
+                    disabled={isDeletingAll}
+                    className="border-rose-500/30 bg-rose-500/5 text-rose-200 hover:border-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Eliminar todos
+                  </Button>
+                )}
               </div>
             </>
           )}
@@ -545,16 +605,31 @@ export function ProjectManager() {
                         Plantilla: {form.templateOrigin.name} (v{form.templateOrigin.version})
                       </span>
                     )}
+                    {isReadOnly && (
+                      <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-200">
+                        Solo lectura · {form.access?.department ?? "miembro"}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                {!isCreating && form.id && form.access?.role === "owner" && (
+                  <Link
+                    href={`/proyectos/biblia?production=${encodeURIComponent(form.id)}`}
+                    target="_blank"
+                    className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-medium text-slate-100 hover:bg-slate-800"
+                  >
+                    <FileText className="h-4 w-4" />
+                    Exportar biblia (PDF)
+                  </Link>
+                )}
                 {!isCreating && (
                   <span role="status" className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                     {saveState === "saving" ? (
                       "Guardando…"
                     ) : saveState === "saved" ? (
-                      <><Check className="h-3.5 w-3.5 text-emerald-300" /> Guardado</>
+                      <><Check className="h-3.5 w-3.5 text-emerald-300" /> Guardado{lastSavedAt ? ` a las ${lastSavedAt.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}` : ""}</>
                     ) : saveState === "error" ? (
                       "Error al guardar"
                     ) : (
@@ -565,16 +640,27 @@ export function ProjectManager() {
                 <Button
                   type="button"
                   onClick={() => setIsTeamOpen(true)}
-                  disabled={!form.id && !isCreating}
+                  disabled={(!form.id && !isCreating) || isReadOnly}
                   className="border-cyan-500/30 bg-cyan-500/10 text-cyan-200"
                 >
                   <Users className="mr-2 h-4 w-4" />
                   Equipo
                 </Button>
+                {canManageAccess && (
+                  <Button
+                    type="button"
+                    onClick={() => setIsAccessOpen(true)}
+                    className="border-slate-700 bg-slate-900"
+                  >
+                    <ShieldCheck className="mr-2 h-4 w-4" />
+                    Acceso
+                  </Button>
+                )}
               </div>
             </div>
 
             <form onSubmit={handleCreateProject} className="space-y-4">
+              <fieldset disabled={isReadOnly} className="space-y-4 disabled:opacity-70">
               {isCreating && (
                 <fieldset className="rounded-xl border border-slate-800 bg-slate-950 p-4">
                   <legend className="px-1 text-sm font-medium text-slate-200">Modo del proyecto</legend>
@@ -789,6 +875,7 @@ export function ProjectManager() {
                   </p>
                 )}
               </div>
+              </fieldset>
             </form>
           </Card>
         ) : null}
@@ -801,6 +888,36 @@ export function ProjectManager() {
           onClose={() => setIsTeamOpen(false)}
         />
       )}
+
+      {isAccessOpen && form.id && (
+        <ProjectAccessDialog production={form} onClose={() => setIsAccessOpen(false)} />
+      )}
+
+      <ConfirmDialog
+        open={pendingAction?.kind === "replace"}
+        title="Reemplazar el PDF"
+        description="Reemplazar el PDF eliminará las etiquetas del libreto y los cues asociados a ese documento. Esta acción no se puede deshacer."
+        confirmLabel="Reemplazar PDF"
+        busy={isSavingPdf}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={() => {
+          if (pendingAction?.kind !== "replace") return;
+          void savePdfReplacement(pendingAction.file);
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingAction?.kind === "deleteAll"}
+        title="Eliminar todos los proyectos"
+        description={`Se eliminarán tus ${
+          pendingAction?.kind === "deleteAll" ? pendingAction.count : 0
+        } proyectos y todos sus PDF, cues, etiquetas y datos de función. Las obras compartidas contigo no se borran. Esta acción no se puede deshacer.`}
+        confirmLabel="Eliminar todo"
+        requireText="ELIMINAR TODO"
+        busy={isDeletingAll}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={() => void executeDeleteAllProjects()}
+      />
     </div>
   );
 }

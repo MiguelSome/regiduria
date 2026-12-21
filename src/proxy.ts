@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 
-const PUBLIC_PATHS = ["/login"];
+const PUBLIC_PATHS = ["/login", "/offline"];
 const PUBLIC_FILE = /\.(.*)$/;
 
 function getSecret() {
@@ -16,7 +16,7 @@ export async function proxy(request: NextRequest) {
 
   if (
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/api/auth") ||
+    pathname.startsWith("/api") ||
     pathname === "/favicon.ico" ||
     pathname === "/manifest.webmanifest" ||
     PUBLIC_FILE.test(pathname)

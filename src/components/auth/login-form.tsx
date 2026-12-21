@@ -17,11 +17,12 @@ function SubmitButton() {
   );
 }
 
-export function LoginForm() {
+export function LoginForm({ next }: { next?: string }) {
   const [state, action] = useActionState(loginAction, initialState);
 
   return (
     <form action={action} className="space-y-4">
+      {next ? <input type="hidden" name="next" value={next} /> : null}
       <label className="block space-y-1">
         <span className="text-sm text-slate-300">Usuario o email</span>
         <input

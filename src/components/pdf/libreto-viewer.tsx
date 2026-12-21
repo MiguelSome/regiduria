@@ -95,6 +95,8 @@ export function LibretoViewer() {
   const setSelectedProjectId = useUiStore((state) => state.setSelectedProjectId);
   const production = projects.find((project) => project.id === selectedProjectId) ?? noProduction;
   const isDanceProduction = production.mode === "dance";
+  // El libreto y sus etiquetas son datos del proyecto: solo el regidor los modifica.
+  const canEdit = production.access?.canEditProduction === true;
   const [projectsLoading, setProjectsLoading] = useState(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -283,7 +285,7 @@ export function LibretoViewer() {
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!canEdit || !file) return;
 
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
     if (!isPdf) {
@@ -337,6 +339,7 @@ export function LibretoViewer() {
   };
 
   const handlePageClick = (event: MouseEvent<HTMLCanvasElement>) => {
+    if (!canEdit) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
 
@@ -379,7 +382,7 @@ export function LibretoViewer() {
     event: ReactPointerEvent<HTMLButtonElement>,
     label: ScriptLabel,
   ) => {
-    if (event.button !== 0) return;
+    if (!canEdit || event.button !== 0) return;
     cancelLabelDrag();
     suppressLabelClickRef.current = false;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -466,6 +469,7 @@ export function LibretoViewer() {
   };
 
   const persistLabelPosition = async (id: string, page: number, x: number, y: number) => {
+    if (!canEdit) return;
     const label = labels.find((item) => item.id === id);
     if (!label) return;
     const hasMoved =
@@ -545,7 +549,7 @@ export function LibretoViewer() {
 
   const handleSaveLabel = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!scriptDocument || !clickedPoint || !category) return;
+    if (!canEdit || !scriptDocument || !clickedPoint || !category) return;
 
     try {
       setError(null);
@@ -590,6 +594,7 @@ export function LibretoViewer() {
   };
 
   const handleDeleteLabel = async (label: ScriptLabel) => {
+    if (!canEdit) return;
     if (
       !window.confirm(
         label.category === "cue"
@@ -619,7 +624,7 @@ export function LibretoViewer() {
   };
 
   const handleDeleteDocument = async () => {
-    if (!scriptDocument) return;
+    if (!canEdit || !scriptDocument) return;
     if (
       !window.confirm(
         "Quitar el PDF eliminará también sus etiquetas y los cues generados desde ellas. ¿Quieres continuar?",
@@ -652,7 +657,7 @@ export function LibretoViewer() {
 
   const handleRenameDocument = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!scriptDocument) return;
+    if (!canEdit || !scriptDocument) return;
 
     try {
       setIsSavingName(true);
@@ -793,7 +798,7 @@ export function LibretoViewer() {
           ) : (
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-semibold text-white">{libretoName}</h2>
-              {scriptDocument && (
+              {canEdit && scriptDocument && (
                 <button
                   type="button"
                   aria-label="Editar nombre del libreto"
@@ -815,31 +820,35 @@ export function LibretoViewer() {
             <FileText className="h-4 w-4 shrink-0 text-cyan-300" />
             <span className="truncate">{scriptDocument?.fileName ?? "PDF local"}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-sm font-medium text-cyan-200 hover:border-cyan-400 hover:bg-cyan-500/15"
-          >
-            <Upload className="h-4 w-4" />
-            {scriptDocument ? "Reemplazar PDF" : "Cargar PDF"}
-          </button>
-          {scriptDocument && (
-            <button
-              type="button"
-              onClick={() => void handleDeleteDocument()}
-              className="inline-flex items-center gap-2 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-sm font-medium text-rose-200 hover:bg-rose-500/20"
-            >
-              <Trash2 className="h-4 w-4" />
-              Quitar PDF
-            </button>
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-sm font-medium text-cyan-200 hover:border-cyan-400 hover:bg-cyan-500/15"
+              >
+                <Upload className="h-4 w-4" />
+                {scriptDocument ? "Reemplazar PDF" : "Cargar PDF"}
+              </button>
+              {scriptDocument && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteDocument()}
+                  className="inline-flex items-center gap-2 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-sm font-medium text-rose-200 hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Quitar PDF
+                </button>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,application/pdf"
+                hidden
+                onChange={handleFileChange}
+              />
+            </>
           )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            hidden
-            onChange={handleFileChange}
-          />
         </div>
       </div>
 
@@ -856,7 +865,13 @@ export function LibretoViewer() {
         <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="mb-4 flex items-center justify-between gap-3 text-sm text-slate-300">
             <span>{currentPageLabel}</span>
-            <span>{pdfDoc ? "Pulsa para añadir · Mantén pulsada una etiqueta para moverla" : "Sin documento"}</span>
+            <span>
+              {pdfDoc
+                ? canEdit
+                  ? "Pulsa para añadir · Mantén pulsada una etiqueta para moverla"
+                  : "Solo lectura"
+                : "Sin documento"}
+            </span>
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-100 p-3 shadow-inner">
@@ -882,9 +897,13 @@ export function LibretoViewer() {
                   <canvas
                     ref={canvasRef}
                     onClick={handlePageClick}
-                    aria-label={`Página ${pageNumber} del libreto. Pulsa para añadir una etiqueta.`}
+                    aria-label={
+                      canEdit
+                        ? `Página ${pageNumber} del libreto. Pulsa para añadir una etiqueta.`
+                        : `Página ${pageNumber} del libreto. Solo lectura.`
+                    }
                     className={`block h-auto w-full rounded-lg border border-slate-300 bg-white ${
-                      isCueEditing ? "script-pencil-cursor" : "cursor-crosshair"
+                      !canEdit ? "cursor-default" : isCueEditing ? "script-pencil-cursor" : "cursor-crosshair"
                     }`}
                   />
                   <div className="pointer-events-none absolute inset-0">
@@ -939,11 +958,13 @@ export function LibretoViewer() {
                             ? ` · ${label.includedTypes.join(" + ")}`
                             : ""
                         }`}
-                        title={`${getCategoryLabel(label.category)} · ${label.title} · Mantén pulsada para moverla`}
-                        onPointerDown={(event) => handleLabelPointerDown(event, label)}
-                        onPointerMove={handleLabelPointerMove}
-                        onPointerUp={handleLabelPointerUp}
-                        onPointerCancel={handleLabelPointerCancel}
+                        title={`${getCategoryLabel(label.category)} · ${label.title}${
+                          canEdit ? " · Mantén pulsada para moverla" : ""
+                        }`}
+                        onPointerDown={canEdit ? (event) => handleLabelPointerDown(event, label) : undefined}
+                        onPointerMove={canEdit ? handleLabelPointerMove : undefined}
+                        onPointerUp={canEdit ? handleLabelPointerUp : undefined}
+                        onPointerCancel={canEdit ? handleLabelPointerCancel : undefined}
                         onClick={() => {
                           if (suppressLabelClickRef.current) {
                             suppressLabelClickRef.current = false;
@@ -1051,7 +1072,7 @@ export function LibretoViewer() {
             </div>
           </section>
 
-          {clickedPoint && (
+          {canEdit && clickedPoint && (
             <section
               role="dialog"
               aria-labelledby="new-label-title"
@@ -1298,14 +1319,16 @@ export function LibretoViewer() {
                   Editar cue
                 </Link>
               )}
-              <button
-                type="button"
-                onClick={() => void handleDeleteLabel(selectedLabel)}
-                className="mt-4 inline-flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200 hover:bg-rose-500/20"
-              >
-                <Trash2 className="h-4 w-4" />
-                Eliminar etiqueta
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteLabel(selectedLabel)}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200 hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Eliminar etiqueta
+                </button>
+              )}
             </section>
           )}
 

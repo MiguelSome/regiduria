@@ -25,6 +25,9 @@ Variables:
 - `SEED_USER_EMAIL`: email del usuario inicial (por defecto `admin@regiduria.local`).
 - `SEED_USER_NAME`: nombre de usuario inicial (por defecto `admin`).
 - `SEED_USER_PASSWORD`: contraseña del usuario inicial. **Cámbiala antes de usarlo en serio.**
+- `BLOB_READ_WRITE_TOKEN` (opcional): store privado de Vercel Blob para los PDFs. Sin él se guardan en Postgres.
+- `PDF_USER_QUOTA_BYTES` (opcional): cuota total de PDFs por propietario (500 MB por defecto).
+- `RESEND_API_KEY`, `EMAIL_FROM` y `APP_URL` (opcional): envío de invitaciones. Sin clave, el enlace se registra en el log y se devuelve para compartirlo a mano.
 
 > No subas `.env` a GitHub. Ya está ignorado por `.gitignore`.
 
@@ -33,11 +36,11 @@ Variables:
 ```bash
 npm install
 npx prisma generate
-npx prisma migrate dev --name init
+npx prisma migrate deploy
 npm run db:seed
 ```
 
-Esto crea las tablas y el usuario inicial.
+Esto crea las tablas y el usuario inicial. Para local con Docker puedes usar `npm run db:local:up` y `npm run db:local:setup`, que fuerzan la URL local.
 
 ## 4) Arrancar en local
 
@@ -52,9 +55,9 @@ Abre `http://localhost:3000/login`.
 1. En Vercel, entra al proyecto > **Settings > Environment Variables** y añade:
    - `DATABASE_URL`
    - `AUTH_SECRET`
-   - `SEED_USER_EMAIL` (opcional)
-   - `SEED_USER_NAME` (opcional)
-   - `SEED_USER_PASSWORD` (opcional, recomendado solo para el seed inicial)
+   - `BLOB_READ_WRITE_TOKEN` (recomendado)
+   - `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` (opcional)
+   - `SEED_USER_EMAIL`, `SEED_USER_NAME`, `SEED_USER_PASSWORD` (solo para el seed inicial)
 2. Usa una BD Postgres gestionada (Neon o Vercel Postgres). Copia su URL en `DATABASE_URL`.
 3. Despliega. En el build, Vercel ejecutará `npm run build`; asegúrate de que la BD es accesible.
 4. Aplica migraciones en la BD de producción desde tu máquina (con `DATABASE_URL` apuntando a producción) o desde un job:
@@ -87,16 +90,17 @@ npm run user:create -- invitado TU_CONTRASENA
 # Cambiar contraseña (cierra las sesiones abiertas de ese usuario)
 npm run user:password -- invitado nuevaContrasena
 
-# Eliminar usuario y todos sus datos
+# Eliminar usuario y todos sus datos (pide confirmación escrita)
 npm run user:delete -- invitado
 ```
 
-Cada usuario solo ve sus propios proyectos: la cuenta `invitado` no puede ver los proyectos de la cuenta principal.
+El propietario de una obra puede compartirla desde **Acceso** en `/proyectos`: invita por email a una cuenta ya existente, asigna departamento y decide si puede editar. El propietario conserva el control total; los miembros editan solo los cues de su departamento y pueden lanzar cues en modo función.
 
 ## 7) Notas de seguridad / estado actual
 
-- Los proyectos son **por cuenta de usuario**: cada usuario solo ve sus propios proyectos.
-- La opción de crear usuarios desde la UI **no está visible** todavía (por control de acceso). El seed crea el primer usuario.
-- La base local Dexie antigua no se migra automáticamente; se empieza con BD limpia.
-- Los PDFs se guardan como bytes en Postgres (`ScriptDocument.pdfData`). Para mucho volumen, conviene moverlos a S3/Blob storage más adelante.
-- La función "Compartir proyecto" entre usuarios queda pendiente para una fase posterior.
+- Cada usuario ve sus propios proyectos y aquellos en los que es miembro. La gestión de accesos (invitar, cambiar, quitar) es exclusiva del propietario.
+- Las cuentas se crean solo desde terminal; no hay registro público ni creación de usuarios desde la interfaz.
+- El login limita a 5 intentos fallidos por IP + identificador en 15 minutos; el bloqueo dura otros 15 minutos y se guarda en la tabla `LoginAttempt`.
+- Los PDFs se guardan en Vercel Blob privado con URLs firmadas temporales. Sin `BLOB_READ_WRITE_TOKEN` se guardan como bytes en Postgres (`ScriptDocument.pdfData`) para desarrollo local.
+- Para mover PDFs antiguos al Blob: `npm run pdf:backfill` (simulación) y `npm run pdf:backfill -- --apply`.
+- Cambiar `AUTH_SECRET` invalida todas las cookies de sesión: los usuarios deberán volver a entrar.

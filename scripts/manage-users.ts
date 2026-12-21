@@ -1,11 +1,37 @@
-import "dotenv/config";
+import { loadEnvConfig } from "@next/env";
 import bcrypt from "bcryptjs";
+import { createInterface } from "node:readline/promises";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
+
+loadEnvConfig(process.cwd(), process.env.NODE_ENV !== "production");
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
   throw new Error("DATABASE_URL no está definida.");
+}
+
+function describeDatabase() {
+  try {
+    const url = new URL(connectionString!);
+    return `${url.hostname}:${url.port || "5432"}${url.pathname}`;
+  } catch {
+    return "(URL no parseable)";
+  }
+}
+
+async function confirmDestructive(message: string, expected: string) {
+  console.log(`Base de datos: ${describeDatabase()}`);
+  console.log(message);
+  if (!process.stdin.isTTY) {
+    throw new Error("Este comando necesita una terminal interactiva para confirmar.");
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await rl.question(`Escribe "${expected}" para confirmar: `);
+  rl.close();
+  if (answer.trim() !== expected) {
+    throw new Error("Operación cancelada.");
+  }
 }
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
@@ -77,6 +103,11 @@ async function deleteUser(username: string) {
   const normalized = username.trim().toLowerCase();
   const user = await prisma.user.findUnique({ where: { username: normalized } });
   if (!user) throw new Error(`No existe el usuario ${normalized}.`);
+
+  await confirmDestructive(
+    `Se eliminará el usuario "${user.username}" (${user.email}) y todas sus producciones.`,
+    `ELIMINAR ${user.username}`,
+  );
 
   await prisma.user.delete({ where: { id: user.id } });
   console.log(`Usuario eliminado: ${user.username} (${user.email})`);

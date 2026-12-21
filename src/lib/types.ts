@@ -160,6 +160,17 @@ export interface Schedule {
   warnings: ScheduleWarning[];
 }
 
+/** Permisos del usuario actual sobre una producción, calculados en el servidor. */
+export interface ProductionAccess {
+  role: "owner" | "department";
+  /** Solo para miembros de departamento. */
+  department?: DepartmentName;
+  canEditProduction: boolean;
+  canEditCues: boolean;
+  canManage: boolean;
+  canLaunch: boolean;
+}
+
 export interface Production {
   id: string;
   title: string;
@@ -174,6 +185,8 @@ export interface Production {
   team?: ProjectTeam;
   mode?: "standard" | "dance";
   templateOrigin?: TemplateOrigin;
+  /** Presente en las producciones que devuelve la API; nunca se persiste. */
+  access?: ProductionAccess;
 }
 
 export interface Cue {
@@ -253,6 +266,8 @@ export interface ScriptDocument {
   displayName?: string;
   pdfData: Blob;
   updatedAt: string;
+  storage?: "blob" | "database";
+  size?: number;
 }
 
 export interface ScriptLabel {
@@ -462,4 +477,49 @@ export interface DeviationReport {
   pendingWithoutTarget: DeviationReportEntry[];
   notReached: DeviationReportEntry[];
   generatedAt: string;
+}
+
+export interface ProductionMemberInfo {
+  id: string;
+  userId: string;
+  username: string;
+  email: string;
+  department: DepartmentName;
+  canEdit: boolean;
+  createdAt: string;
+}
+
+export interface InvitationInfo {
+  id: string;
+  email: string;
+  department: DepartmentName;
+  canEdit: boolean;
+  expiresAt: string;
+  acceptedAt?: string;
+  createdAt: string;
+}
+
+export interface InviteProductionMemberResult {
+  member: ProductionMemberInfo;
+  invitation: {
+    id: string;
+    email: string;
+    expiresAt: string;
+  };
+  emailSent: boolean;
+  emailSkipped: boolean;
+  /** Enlace directo cuando no hay proveedor de correo configurado. */
+  invitationUrl?: string;
+}
+
+export interface ResendInvitationResult {
+  invitation: {
+    id: string;
+    email: string;
+    expiresAt: string;
+  };
+  emailSent: boolean;
+  emailSkipped: boolean;
+  /** Enlace directo cuando no hay proveedor de correo configurado. */
+  invitationUrl?: string;
 }

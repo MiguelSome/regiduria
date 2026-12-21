@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useEffect, useMemo, useState } from "react";
 
 import { CueTypeBadge } from "@/components/cues/cue-type-badge";
+import { canEditCue, roleFromProductionAccess } from "@/lib/auth/permissions";
 import { cueTypeOptions } from "@/lib/cue-presentation";
 import {
   getCuesByProduction,
@@ -82,19 +83,20 @@ interface InlineNoteProps {
   label: string;
   value: string;
   print: boolean;
+  readOnly?: boolean;
   onSave: (nextValue: string) => Promise<void>;
   mutedClass: string;
 }
 
 /** Read-only text on paper; an explicit inline editor on screen. */
-function InlineNote({ id, label, value, print, onSave, mutedClass }: InlineNoteProps) {
+function InlineNote({ id, label, value, print, readOnly = false, onSave, mutedClass }: InlineNoteProps) {
   // The parent keys this component by the persisted value, so a saved note
   // remounts it with the fresh text without an effect that resets the draft.
   const [draft, setDraft] = useState(value);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (print) {
+  if (print || readOnly) {
     return <span className="whitespace-pre-wrap break-words">{value || "—"}</span>;
   }
 
@@ -161,10 +163,11 @@ interface CueTableProps {
   isShowMode: boolean;
   timed: boolean;
   mutedClass: string;
+  canEditNote: (cue: Cue) => boolean;
 }
 
 function CueTable({
-  cues, schedule, print, isShowMode, timed, mutedClass,
+  cues, schedule, print, isShowMode, timed, mutedClass, canEditNote,
 }: CueTableProps) {
   const columnCount = timed ? showTimingColumns : untimedColumns;
   const groupStartIds = new Set<string>();
@@ -205,6 +208,7 @@ function CueTable({
             const group = groupLabel(cue);
             const startsGroup = groupStartIds.has(cue.id);
             const lockedCell = isShowMode ? LOCK_REASON_ID : undefined;
+            const noteReadOnly = !canEditNote(cue);
 
             return (
               <Fragment key={cue.id}>
@@ -248,6 +252,7 @@ function CueTable({
                       label={`Pie de ${cue.identifier}`}
                       value={cue.pie ?? ""}
                       print={print}
+                      readOnly={noteReadOnly}
                       mutedClass={mutedClass}
                       onSave={(nextValue) => saveCue({ ...cue, pie: nextValue })}
                     />
@@ -259,6 +264,7 @@ function CueTable({
                       label={`Observaciones de ${cue.identifier}`}
                       value={cue.observations}
                       print={print}
+                      readOnly={noteReadOnly}
                       mutedClass={mutedClass}
                       onSave={(nextValue) => saveCue({ ...cue, observations: nextValue })}
                     />
@@ -312,6 +318,9 @@ export function DocumentView({ print = false }: DocumentViewProps) {
 
   const production = productions.find((item) => item.id === selectedProjectId) ?? productions[0];
   const productionId = production?.id ?? "";
+  const role = roleFromProductionAccess(production?.access);
+  const canEditCueNote = (cue: Cue) => canEditCue(role, cue);
+  const canEditTrackNotes = role?.kind === "owner";
 
   useEffect(() => {
     if (!productionId) return;
@@ -528,6 +537,7 @@ export function DocumentView({ print = false }: DocumentViewProps) {
                             label={`Notas de ${track.title}`}
                             value={track.notes}
                             print={print}
+                            readOnly={!canEditTrackNotes}
                             mutedClass={mutedClass}
                             onSave={(nextValue) => saveDanceTrack({ ...track, notes: nextValue })}
                           />
@@ -553,6 +563,7 @@ export function DocumentView({ print = false }: DocumentViewProps) {
               isShowMode={isShowMode}
               timed
               mutedClass={mutedClass}
+              canEditNote={canEditCueNote}
             />
           </section>
         )}
@@ -569,6 +580,7 @@ export function DocumentView({ print = false }: DocumentViewProps) {
               isShowMode={isShowMode}
               timed={false}
               mutedClass={mutedClass}
+              canEditNote={canEditCueNote}
             />
           </section>
         )}
